@@ -13,16 +13,18 @@
   --thumb: #636366;
   --thumb-shadow: none;
   --bar: rgba(16, 16, 18, 0.78);
-  --accent: #d9ad48;
-  --accent-ink: #1b1405;
-  --accent-soft: rgba(217, 173, 72, 0.14);
-  --up: #30d158;
+  /* Trackback green: the chart glowing in the logo's eyes (#5CDD85, measured). Brand and "up" are the same green. */
+  --accent: #5cdd85;
+  --accent-fill: #5cdd85;
+  --accent-ink: #04210f;
+  --accent-soft: rgba(92, 221, 133, 0.14);
+  --up: #5cdd85;
   --down: #ff453a;
-  --up-soft: rgba(48, 209, 88, 0.12);
+  --up-soft: rgba(92, 221, 133, 0.12);
   --down-soft: rgba(255, 69, 58, 0.12);
-  --candle-up: #30d158;
+  --candle-up: #5cdd85;
   --candle-down: #ff453a;
-  --vol-up: rgba(48, 209, 88, 0.28);
+  --vol-up: rgba(92, 221, 133, 0.28);
   --vol-down: rgba(255, 69, 58, 0.28);
   --grid: rgba(84, 84, 88, 0.42);
   --band: rgba(152, 152, 159, 0.07);
@@ -48,17 +50,18 @@
   --thumb: #ffffff;
   --thumb-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 1px 1px rgba(0, 0, 0, 0.04);
   --bar: rgba(249, 249, 251, 0.82);
-  --accent: #8a6400;
-  --accent-fill: #d4a23a;
-  --accent-ink: #1b1405;
-  --accent-soft: rgba(212, 162, 58, 0.16);
-  --up: #248a3d;
+  /* The same green, deeper for text on light grounds (#0E8043: 5:1 on white); buttons keep the logo green with dark ink. */
+  --accent: #0e8043;
+  --accent-fill: #5cdd85;
+  --accent-ink: #04210f;
+  --accent-soft: rgba(14, 128, 67, 0.1);
+  --up: #0e8043;
   --down: #d70015;
-  --up-soft: rgba(36, 138, 61, 0.1);
+  --up-soft: rgba(14, 128, 67, 0.1);
   --down-soft: rgba(215, 0, 21, 0.08);
-  --candle-up: #34c759;
+  --candle-up: #2db866;
   --candle-down: #ff3b30;
-  --vol-up: rgba(52, 199, 89, 0.26);
+  --vol-up: rgba(45, 184, 102, 0.26);
   --vol-down: rgba(255, 59, 48, 0.26);
   --grid: rgba(60, 60, 67, 0.14);
   --band: rgba(110, 110, 115, 0.07);
@@ -68,7 +71,7 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--label); font: 17px/1.35 var(--font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overscroll-behavior-y: none; }
+body { margin: 0; background: var(--bg); color: var(--label); font: 17px/1.35 var(--font); font-variant-numeric: tabular-nums; overscroll-behavior-y: none; }
 button { font: inherit; color: inherit; letter-spacing: inherit; }
 h1, h2, h3 { text-wrap: balance; }
 p { text-wrap: pretty; }
@@ -95,7 +98,7 @@ img { -webkit-user-drag: none; }
 .nav-title { position: absolute; left: 50%; top: 50%; translate: -50% -50%; max-width: 52%; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity 160ms var(--ease); pointer-events: none; }
 .nav.scrolled .nav-title { opacity: 1; }
 #nav-left { min-width: 0; max-width: 64%; }
-.group-btn { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px; border: 0; background: none; cursor: pointer; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; max-width: 100%; }
+.group-btn { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px; border: 0; background: none; cursor: pointer; font-size: 15px; font-weight: 600; max-width: 100%; }
 .group-btn img { width: 26px; height: 26px; border-radius: 7px; object-fit: cover; outline: 1px solid var(--image-outline); outline-offset: -1px; flex: none; }
 .group-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-btn svg { flex: none; color: var(--secondary); }
@@ -147,11 +150,11 @@ main { max-width: 1120px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 
 .row:last-child .row-in { box-shadow: none; }
 .row-main { flex: 1; min-width: 0; }
 .row-top { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
-.sym { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sym { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chain { flex: none; font-size: 12px; color: var(--secondary); }
 .fact { display: block; margin-top: 3px; font-size: 13px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-end { flex: none; text-align: right; }
-.mcap { display: block; font-size: 16px; font-weight: 500; letter-spacing: -0.01em; transition: color 600ms ease-out; }
+.mcap { display: block; font-size: 16px; font-weight: 500; transition: color 600ms ease-out; }
 .since { display: block; margin-top: 3px; font-size: 13px; font-weight: 500; }
 .flash-up { color: var(--up) !important; transition: none; }
 .flash-down { color: var(--down) !important; transition: none; }
@@ -166,20 +169,21 @@ main { max-width: 1120px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 
 /* ── Today ─────────────────────────────────────────────────────────────── */
 .sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
 .sec-head { padding: 0 4px 10px; }
-.sec-head h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.sec-head h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 20px; font-weight: 600; }
 .sec-head h2 span { font-size: 15px; font-weight: 400; color: var(--secondary); }
 .sec-head p { margin: 4px 0 0; font-size: 13px; line-height: 1.4; color: var(--secondary); }
 
 .hero { display: block; width: 100%; margin: 0 0 30px; padding: 18px 18px 14px; border: 0; border-radius: 22px; background: var(--surface); text-align: left; cursor: pointer; }
 .hero-top { display: flex; align-items: center; gap: 14px; }
 .hero-kicker { font-size: 13px; color: var(--secondary); }
-.hero-sym { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.hero-sym { font-size: 20px; font-weight: 600; }
+.hero-x, .price-big { font-family: ui-rounded, "SF Pro Rounded", var(--font); }
 .hero-x { margin-top: 16px; font-size: 56px; font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
 .hero-sub { margin-top: 8px; font-size: 15px; color: var(--secondary); }
 .hero svg { display: block; width: 100%; height: 64px; margin-top: 14px; }
 
 .empty { padding: 56px 20px; text-align: center; color: var(--secondary); }
-.empty h2 { margin: 0 0 8px; color: var(--label); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.empty h2 { margin: 0 0 8px; color: var(--label); font-size: 22px; font-weight: 700; }
 .empty p { margin: 0 auto; max-width: 320px; font-size: 15px; line-height: 1.45; }
 
 /* ── Segmented control ─────────────────────────────────────────────────── */
@@ -197,7 +201,7 @@ main { max-width: 1120px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--up); display: inline-block; }
 .cards { display: grid; gap: 22px; margin-top: 22px; }
 .card { background: var(--surface); border-radius: var(--radius); padding: 16px; }
-.card h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+.card h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .list-title { margin: 0 4px 8px; font-size: 13px; font-weight: 400; color: var(--secondary); }
 .bar { position: relative; height: 4px; margin: 22px 0 18px; border-radius: 2px; background: var(--track); }
@@ -215,7 +219,7 @@ main { max-width: 1120px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 
 .kv .k { flex: 1; font-size: 15px; }
 .kv .v { font-size: 15px; color: var(--secondary); text-align: right; }
 .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 22px; }
-.btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 16px; border: 0; border-radius: var(--radius); font-size: 17px; font-weight: 600; letter-spacing: -0.015em; cursor: pointer; }
+.btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 16px; border: 0; border-radius: var(--radius); font-size: 17px; font-weight: 600; cursor: pointer; }
 .btn-primary { background: var(--accent-fill, var(--accent)); color: var(--accent-ink); }
 .btn-plain { background: var(--surface); color: var(--label); }
 

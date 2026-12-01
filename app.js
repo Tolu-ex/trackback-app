@@ -251,9 +251,13 @@ function paintLogo(id) {
 }
 function coinRow(c, fact) {
   const x = sinceOf(c);
-  return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}"><span class="row-in">${logoHtml(c)}<span class="row-main"><span class="row-top"><span class="sym">$${esc(c.symbol)}</span><span class="chain">${esc(chainShort(c.chain))} · ${esc(ageShort(c.scannedAt))}</span></span><span class="fact">${esc(fact)}</span></span><span class="row-end"><span class="mcap" data-mcap="${esc(c.id)}">${money(mcapOf(c))}</span><span class="since ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${multText(x)}<span class="muted" style="font-weight:400"> since scan</span></span></span></span></button>`;
+  return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}"><span class="row-in">${logoHtml(c)}<span class="row-main"><span class="row-top"><span class="sym">$${esc(c.symbol)}</span><span class="chain">${esc(chainShort(c.chain))}</span><span class="chain">${esc(ageShort(c.scannedAt))}</span></span><span class="fact">${esc(fact)}</span></span><span class="row-end"><span class="mcap" data-mcap="${esc(c.id)}">${money(mcapOf(c))}</span><span class="since ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${multText(x)}<span class="muted" style="font-weight:400"> since scan</span></span></span></span></button>`;
 }
-const callsOf = (id) => (state.data?.calls ?? []).filter((k) => k.id === id);
+/** A call's name for a one-line row: "at a sharp zigzag floor, hourly chart" is "sharp zigzag floor (1h)". */
+const shortLabel = (l) => String(l).replace(/^(at (its|a) |back at its )/, "").replace(/zigzag floor/, "zigzag").replace(", hourly chart", " (1h)").replace(", 4-hour chart", " (4h)").replace(", daily chart", " (1d)");
+/** Two figures, for a crowded line: $1.6M, $331K. */
+const moneyShort = (n) => (!(n > 0) ? "—" : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${Math.round(n)}`);
+const callsOf = (id) =>(state.data?.calls ?? []).filter((k) => k.id === id);
 function latestCall(id, section) {
   const now = state.data?.asOf ?? Date.now();
   return (state.data?.calls ?? []).find((k) => k.id === id && k.section === section && now - k.t <= 24 * H) ?? null;
@@ -310,12 +314,12 @@ async function checkPaid() {
   else if (found) render({ quiet: true });
 }
 function sectionFact(sec, c) {
-  if (sec === "holding") return `Vol ${money(c.vol24)} · ${Math.min(100, Math.round((priceOf(c) / Math.max(c.peakPrice ?? 0, priceOf(c))) * 100))}% of its high`;
+  if (sec === "holding") return `${Math.min(100, Math.round((priceOf(c) / Math.max(c.peakPrice ?? 0, priceOf(c))) * 100))}% of high, ${moneyShort(c.vol24)} vol`;
   if (sec === "paid") { const p = paidOf(c); return p?.since ? `Profile paid ${ago(p.since)}` : "Paid DexScreener profile"; }
   if (sec === "fomo") return `${c.fomo.holders} FOMO trader${c.fomo.holders === 1 ? "" : "s"} holding`;
-  if (sec === "dev") return `@${c.dev.handle} · ${c.dev.how}`;
+  if (sec === "dev") return `@${c.dev.handle}: ${c.dev.how}`;
   const k = latestCall(c.id, sec);
-  return k ? `${cap1(k.label)} · ${ago(k.t)}` : "";
+  return k ? `${cap1(shortLabel(k.label))}, ${ageShort(k.t)} ago` : "";
 }
 function sparkPath(rows, w, h) {
   const closes = rows.map((r) => r[4]).filter((v) => v > 0);
@@ -333,7 +337,7 @@ function viewToday() {
     ? `${today.length} coin${today.length === 1 ? "" : "s"} scanned in ${title} in the last 24 hours, sorted by what Trackback sees in each. <span data-updated>Updated ${ago(now)}.</span>`
     : `Nothing scanned in ${title} in the last 24 hours. <span data-updated>Updated ${ago(now)}.</span>`;
   const best = today.filter((c) => sinceOf(c) >= 1.5).sort((a, b) => sinceOf(b) - sinceOf(a))[0];
-  const hero = best ? `<button class="hero press" data-open="${esc(best.id)}" data-id="${esc(best.id)}"><span class="hero-top">${logoHtml(best)}<span><span class="hero-kicker">Biggest move today</span><br><span class="hero-sym">$${esc(best.symbol)}</span></span></span><div class="hero-x up" data-since="${esc(best.id)}">${multText(sinceOf(best))}<span></span></div><div class="hero-sub">since the group scanned it at ${money(best.scanMcap)} · now <span data-mcap="${esc(best.id)}">${money(mcapOf(best))}</span></div>${(d.candles[best.id] ?? []).length > 1 ? `<svg viewBox="0 0 320 64" preserveAspectRatio="none" aria-hidden="true"><path d="${sparkPath(d.candles[best.id].slice(-36), 320, 64)}" fill="none" stroke="var(--up)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : ""}</button>` : "";
+  const hero = best ? `<button class="hero press" data-open="${esc(best.id)}" data-id="${esc(best.id)}"><span class="hero-top">${logoHtml(best)}<span><span class="hero-kicker">Biggest move today</span><br><span class="hero-sym">$${esc(best.symbol)}</span></span></span><div class="hero-x up" data-since="${esc(best.id)}">${multText(sinceOf(best))}<span></span></div><div class="hero-sub">since the group scanned it at ${money(best.scanMcap)}. Now <span data-mcap="${esc(best.id)}">${money(mcapOf(best))}</span>.</div>${(d.candles[best.id] ?? []).length > 1 ? `<svg viewBox="0 0 320 64" preserveAspectRatio="none" aria-hidden="true"><path d="${sparkPath(d.candles[best.id].slice(-36), 320, 64)}" fill="none" stroke="var(--up)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : ""}</button>` : "";
   const SHOW = 3, sections = liveSections();
   // Sections with coins first; an empty one keeps its place below with one line on why, so the page never changes shape
   // without saying so.
@@ -371,7 +375,7 @@ function viewAlerts() {
   const body = groups.length ? groups.map((g) => `<h2 class="list-title" style="margin-top:22px">${g.name}</h2><div class="group">${g.items.map((k) => {
     const c = state.byId.get(k.id); if (!c) return "";
     const r = k.price > 0 ? priceOf(c) / k.price - 1 : NaN;
-    return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}"><span class="row-in">${logoHtml(c)}<span class="row-main"><span class="row-top" style="display:block;white-space:normal"><span style="font-weight:600">$${esc(c.symbol)}</span> <span style="font-size:15px">${esc(k.label)}</span></span><span class="fact">${esc(cap1(ago(k.t)))} · at ${money(k.mcap)}</span></span><span class="row-end"><span class="mcap ${r >= 0 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span><span class="since muted" style="font-weight:400">since</span></span></span></button>`;
+    return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}"><span class="row-in">${logoHtml(c)}<span class="row-main"><span class="row-top" style="display:block;white-space:normal"><span style="font-weight:600">$${esc(c.symbol)}</span> <span style="font-size:15px">${esc(k.label)}</span></span><span class="fact">${esc(cap1(ago(k.t)))} at ${money(k.mcap)}</span></span><span class="row-end"><span class="mcap ${r >= 0 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span><span class="since muted" style="font-weight:400">since</span></span></span></button>`;
   }).join("")}</div>`).join("") : `<div class="empty"><h2>No calls</h2><p>${state.kind === "all" ? "Trackback hasn't called any of the group's coins in the last 48 hours." : "None of this kind in the last 48 hours."}</p></div>`;
   return `<div class="large"><h1>Alerts</h1><p class="lead">Every call Trackback made on the group's coins in the last 48 hours, and how each has done since.</p></div>${seg}${body}`;
 }
@@ -398,20 +402,21 @@ function viewCoin(id) {
   const calls = callsOf(id);
   const callRows = [...calls.map((k) => {
     const r = k.price > 0 ? priceOf(c) / k.price - 1 : NaN;
-    return `<div class="row" style="cursor:default"><div class="row-in"><div class="row-main"><div style="font-size:15px">${esc(cap1(k.label))}</div><span class="fact">${esc(cap1(ago(k.t)))} · at ${money(k.mcap)}</span></div><span class="${r >= 0 ? "up" : "down"}" style="font-size:15px;font-weight:500" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span></div></div>`;
-  }), `<div class="row" style="cursor:default"><div class="row-in"><div class="row-main"><div style="font-size:15px">Scanned in the group</div><span class="fact">${esc(cap1(ago(c.scannedAt)))} · at ${money(c.scanMcap)}</span></div><span class="${x >= 1 ? "up" : "down"}" style="font-size:15px;font-weight:500" data-since="${esc(c.id)}">${multText(x)}<span></span></span></div></div>`].join("");
+    return `<div class="row" style="cursor:default"><div class="row-in"><div class="row-main"><div style="font-size:15px">${esc(cap1(k.label))}</div><span class="fact">${esc(cap1(ago(k.t)))} at ${money(k.mcap)}</span></div><span class="${r >= 0 ? "up" : "down"}" style="font-size:15px;font-weight:500" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span></div></div>`;
+  }), `<div class="row" style="cursor:default"><div class="row-in"><div class="row-main"><div style="font-size:15px">Scanned in the group</div><span class="fact">${esc(cap1(ago(c.scannedAt)))} at ${money(c.scanMcap)}</span></div><span class="${x >= 1 ? "up" : "down"}" style="font-size:15px;font-weight:500" data-since="${esc(c.id)}">${multText(x)}<span></span></span></div></div>`].join("");
   const dev = c.dev ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span style="font-size:17px;font-weight:600;letter-spacing:-0.015em">@${esc(c.dev.handle)}</span><span class="up" style="display:flex;align-items:center;gap:5px;font-size:13px">${ICON.check}Found</span></div>${c.dev.followers ? `<div class="caps" style="margin-top:4px">${Number(c.dev.followers).toLocaleString("en-US")} followers on X</div>` : ""}<p style="margin:10px 0 0;font-size:15px;line-height:1.45">${esc(cap1(c.dev.how))}.</p>` : `<p class="muted" style="margin:0;font-size:15px">No dev found yet.</p>`;
   const fomo = c.fomo ? `<div class="trio"><div><div style="font-size:24px;font-weight:700;letter-spacing:-0.02em">${c.fomo.holders}</div><div class="k">holding it</div></div><div style="grid-column:span 2"><div style="font-size:15px;margin-top:4px">FOMO traders holding $50 or more</div><div class="k">checked ${esc(ago(c.fomo.at))}</div></div></div>` : `<p class="muted" style="margin:0;font-size:15px">Not checked for this coin.</p>`;
   const flags = c.audit?.flags ?? [];
   const contract = [
     ...(c.audit ? (flags.length ? flags.map((f) => ["Warning", f, "var(--down)"]) : [["Contract check", "No warnings found", "var(--up)"]]) : [["Contract check", "Not run yet", "var(--secondary)"]]),
-    ["Liquidity", c.liq > 0 ? `${money(c.liq)}${mcapOf(c) > 0 ? ` · ${Math.round((c.liq / mcapOf(c)) * 100)}%` : ""}` : "—", "var(--secondary)"],
+    ["Liquidity", c.liq > 0 ? `${money(c.liq)}${mcapOf(c) > 0 ? `, ${Math.round((c.liq / mcapOf(c)) * 100)}% of mcap` : ""}` : "—", "var(--secondary)"],
     ...(c.audit?.top10 != null ? [["Top 10 holders", `${Math.round(c.audit.top10)}% of supply`, c.audit.top10 >= 30 ? "var(--down)" : "var(--secondary)"]] : []),
     ["Volume, 24 hours", money(c.vol24), "var(--secondary)"],
   ].map(([k, v, col]) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v" style="color:${col}">${esc(v)}</span></div>`).join("");
-  const sub = [c.name && c.name !== c.symbol ? c.name : null, chainName(c.chain), c.launchedAt ? `${ageShort(c.launchedAt)} old` : null].filter(Boolean).map(esc).join(" · ");
+  const named = c.name && c.name.toLowerCase() !== String(c.symbol).toLowerCase() ? `${c.name} on ` : "On ";
+  const sub = esc(`${named}${chainName(c.chain)}${c.launchedAt ? `, ${ageShort(c.launchedAt)} old` : ""}`);
   return `<div class="coin-head">${logoHtml(c, true)}<div style="min-width:0"><h1>$${esc(c.symbol)}</h1><div class="coin-sub">${sub}</div></div></div>
-  <div class="price-block" data-id="${esc(c.id)}"><div class="caps">Market cap</div><div class="price-big" data-price-big="${esc(c.id)}" style="margin-top:4px">${money(mcapOf(c))}</div><div class="price-line"><span data-change class="${ch >= 0 ? "up" : "down"}">${changeText(ch)}</span><span>today · ${esc(priceText(priceOf(c)))}</span><span aria-hidden="true">·</span><span data-live>${l ? '<span class="live-dot" aria-hidden="true"></span> Live' : esc(`Updated ${ago(c.checkedAt ?? state.data.asOf)}`)}</span></div></div>
+  <div class="price-block" data-id="${esc(c.id)}"><div class="caps">Market cap</div><div class="price-big" data-price-big="${esc(c.id)}" style="margin-top:4px">${money(mcapOf(c))}</div><div class="price-line"><span data-change class="${ch >= 0 ? "up" : "down"}">${changeText(ch)}</span><span>today</span><span style="margin-left:8px">${esc(priceText(priceOf(c)))}</span><span data-live style="margin-left:auto">${l ? '<span class="live-dot" aria-hidden="true"></span> Live' : esc(`Updated ${ago(c.checkedAt ?? state.data.asOf)}`)}</span></div></div>
   <div class="coin-grid"><div class="cards">
     <section class="card chart"><div class="card-head"><h2>Chart</h2><div class="seg" role="group" aria-label="Candle size"><button data-tf="1h" aria-pressed="${state.tf === "1h"}">1h</button><button data-tf="4h" aria-pressed="${state.tf === "4h"}">4h</button></div></div><div data-chart="${esc(c.id)}" style="min-height:220px"></div><div class="chart-foot"><span>${state.tf === "1h" ? "Hourly candles, market cap" : "4-hour candles, market cap"}</span>${calls.length ? `<span><i class="diamond"></i>Trackback's calls</span>` : ""}</div></section>
     <section class="card"><div style="display:flex;align-items:baseline;justify-content:space-between"><h2>Since the group scanned it</h2><span style="font-size:17px;font-weight:600;color:${tone}" data-since="${esc(c.id)}">${multText(x)}<span></span></span></div>
@@ -602,7 +607,7 @@ function drawSearch() {
   const looksLikeContract = /^0x[0-9a-f]{40}$/i.test(raw) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw);
   const hits = (state.data?.coins ?? []).filter((c) => String(c.symbol).toLowerCase().startsWith(q) || String(c.name ?? "").toLowerCase().startsWith(q) || (q.length >= 4 && c.id.toLowerCase().includes(q)) || (q.startsWith("@") && c.dev && `@${c.dev.handle}`.toLowerCase().startsWith(q))).slice(0, 40);
   if (hits.length) {
-    body.innerHTML = `<h2 class="list-title" style="margin-top:8px">In ${title} · ${hits.length}</h2><div class="group">${hits.map((c) => coinRow(c, [chainName(c.chain), c.dev ? `@${c.dev.handle}` : null].filter(Boolean).join(" · ")).replace('data-open=', 'data-pick=')).join("")}</div>`;
+    body.innerHTML = `<h2 class="list-title" style="margin-top:8px">${hits.length} in ${title}</h2><div class="group">${hits.map((c) => coinRow(c, `${chainName(c.chain)}${c.dev ? `, dev @${c.dev.handle}` : ""}`).replace('data-open=', 'data-pick=')).join("")}</div>`;
     for (const id of Object.keys(state.logos)) paintLogo(id);
     patchLive();
     return;
