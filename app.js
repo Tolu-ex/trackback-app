@@ -38,6 +38,8 @@ function ago(t, now = Date.now()) {
 }
 const ageShort = (t, now = Date.now()) => { const h = (now - toMs(t)) / H; return h < 1 ? `${Math.max(1, Math.round(h * 60))}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`; };
 const cap1 = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+/** A group's name as people say it: "Degens server (business arc)" is "Degens server". */
+const groupName = (t) => String(t ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim() || "your group";
 const CHAIN = { solana: "Solana", bsc: "BNB Chain", base: "Base", ethereum: "Ethereum", robinhood: "Robinhood", hyperevm: "HyperEVM", arbitrum: "Arbitrum", arc: "Arc", elysium: "Elysium" };
 const CHAIN_SHORT = { solana: "SOL", bsc: "BSC", base: "BASE", ethereum: "ETH", robinhood: "RH", hyperevm: "HYPE", arbitrum: "ARB", arc: "ARC", elysium: "ELY" };
 const chainName = (c) => CHAIN[c] ?? cap1(c ?? "");
@@ -77,7 +79,8 @@ const sinceOf = (c) => (c.scanPrice > 0 ? priceOf(c) / c.scanPrice : null);
 
 // ── Telegram ──────────────────────────────────────────────────────────────
 function applyScheme() {
-  const scheme = tg?.colorScheme === "light" ? "light" : "dark";
+  // Telegram's own theme inside Telegram; the device's setting anywhere else.
+  const scheme = tg?.initData ? (tg.colorScheme === "light" ? "light" : "dark") : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   document.documentElement.dataset.scheme = scheme;
   const bg = scheme === "light" ? "#f2f2f7" : "#000000";
   $('meta[name="theme-color"]')?.setAttribute("content", bg);
@@ -90,7 +93,7 @@ if (tg) {
   applyScheme();
   tg.onEvent?.("themeChanged", () => { applyScheme(); render(); });
   tg.BackButton?.onClick?.(() => goBack());
-}
+} else applyScheme();
 
 async function api(path) {
   const r = await fetch(`${API}${path}`, { headers: { "x-telegram-init-data": tg?.initData ?? "" }, cache: "no-store" });
@@ -128,13 +131,21 @@ async function boot() {
       state.groups = me.groups ?? [];
       if (!state.groups.length) throw Object.assign(new Error("no groups"), { status: "none" });
       const saved = store.get("group", null);
-      await loadGroup(state.groups.some((g) => g.id === saved) ? saved : state.groups[0].id);
+      if (state.groups.some((g) => g.id === saved)) await loadGroup(saved);
+      else {
+        // First open: the group with the most coins scanned today, not just the first one listed.
+        const all = await Promise.all(state.groups.map((g) => api(`/api/group?id=${encodeURIComponent(g.id)}`).then((d) => ({ g, d }), () => null)));
+        const best = all.filter(Boolean).sort((a, b) => b.d.today.length - a.d.today.length || b.d.coins.length - a.d.coins.length)[0];
+        if (!best) throw Object.assign(new Error("no data"), { status: 503 });
+        setData(best.d); state.groupId = best.g.id; store.set("group", best.g.id);
+      }
     }
     await new Promise((r) => setTimeout(r, Math.max(0, 650 - (Date.now() - started))));
     render();
     hideSplash(splash);
     if (!(await onboarded())) showOnboarding();
     refreshLive();
+    checkPaid();
     setInterval(refreshGroup, 60_000);
     setInterval(refreshLive, 20_000);
     setInterval(tickLabels, 5_000);
@@ -145,7 +156,7 @@ async function boot() {
 }
 async function refreshGroup() {
   if (FIXTURE || !state.groupId || document.hidden) return;
-  try { setData(await api(`/api/group?id=${encodeURIComponent(state.groupId)}`)); render({ quiet: true }); } catch {}
+  try { setData(await api(`/api/group?id=${encodeURIComponent(state.groupId)}`)); render({ quiet: true }); checkPaid(); } catch {}
 }
 
 // ── Live prices from DexScreener, for what's on screen ────────────────────
@@ -183,10 +194,12 @@ async function refreshLive(only = null) {
 }
 /** Live numbers into what's already drawn, each flashing its direction once. */
 function patchLive() {
+  // The first live price only replaces the bot's reading, quietly; a flash marks a change after that.
   for (const el of $$("[data-mcap]")) {
     const c = state.byId.get(el.dataset.mcap); if (!c) continue;
     const text = money(mcapOf(c));
-    if (el.textContent !== text) { flash(el, priceOf(c) >= (live(c)?.prev ?? c.price)); el.textContent = text; }
+    if (el.textContent !== text) { if (el.dataset.ticked && live(c)?.prev != null) flash(el, priceOf(c) >= live(c).prev); el.textContent = text; }
+    if (live(c)) el.dataset.ticked = "1";
   }
   for (const el of $$("[data-since]")) {
     const c = state.byId.get(el.dataset.since); if (!c) continue;
@@ -204,7 +217,8 @@ function patchLive() {
   if (big) {
     const c = state.byId.get(big.dataset.priceBig);
     const text = money(mcapOf(c));
-    if (big.textContent !== text) { flash(big, priceOf(c) >= (live(c)?.prev ?? c.price)); big.textContent = text; }
+    if (big.textContent !== text) { if (big.dataset.ticked && live(c)?.prev != null) flash(big, priceOf(c) >= live(c).prev); big.textContent = text; }
+    if (live(c)) big.dataset.ticked = "1";
     const ch = $("[data-change]"); const l = live(c);
     if (ch && l && Number.isFinite(l.change24)) { ch.textContent = changeText(l.change24 / 100); ch.className = l.change24 >= 0 ? "up" : "down"; }
     const st = $("[data-live]"); if (st && l) st.innerHTML = `<span class="live-dot" aria-hidden="true"></span> Live`;
@@ -244,9 +258,60 @@ function latestCall(id, section) {
   const now = state.data?.asOf ?? Date.now();
   return (state.data?.calls ?? []).find((k) => k.id === id && k.section === section && now - k.t <= 24 * H) ?? null;
 }
+// Worked out here, live, rather than taken from the bot's minute-old picture: "holding" moves with the price, and DEX paid
+// is read from DexScreener's own order records (the bot only checks the coins its gem rules look at).
+const RULES = {
+  holding: "Scanned in the last 24 hours, over $100K traded in 24 hours, and within 25% of its high since the scan.",
+  paid: "Scanned in the last 24 hours, with a paid DexScreener profile. A team spending money, not a sign it's safe.",
+};
+const EMPTY = {
+  holding: "None of today's coins is near its high with that much trading.",
+  paid: "None of today's coins has a paid profile.",
+  fomo: "None of today's coins has been through the FOMO check yet.",
+  dev: "No dev found for today's coins yet.",
+  lows: "No coin back at its lows in the last 24 hours.",
+  smart: "No smart-money buying in the last 24 hours.",
+  gems: "No gem calls in the last 24 hours.",
+};
+const paidCache = store.get("paid", {});
+const paidOf = (c) => (c.dexPaid ? { paid: true, since: c.dexPaid.since } : paidCache[c.id]?.paid ? paidCache[c.id] : null);
+function liveSections() {
+  const d = state.data, today = d.today.map((id) => state.byId.get(id)).filter(Boolean);
+  const peak = (c) => Math.max(c.peakPrice ?? 0, priceOf(c));
+  return {
+    ...d.sections,
+    holding: today.filter((c) => c.vol24 >= 100_000 && peak(c) > 0 && priceOf(c) >= 0.75 * peak(c)).sort((a, b) => b.vol24 - a.vol24).map((c) => c.id),
+    paid: today.filter((c) => paidOf(c)).sort((a, b) => (paidOf(b).since ?? 0) - (paidOf(a).since ?? 0)).map((c) => c.id),
+  };
+}
+/** Today's coins against DexScreener's order records, a few at a time; a paid profile is remembered, unpaid for an hour. */
+async function checkPaid() {
+  const now = Date.now();
+  const todo = (state.data?.today ?? []).map((id) => state.byId.get(id)).filter((c) => c && !c.dexPaid && !(paidCache[c.id] && (paidCache[c.id].paid || now - paidCache[c.id].at < H))).slice(0, 60);
+  if (!todo.length) { state.paidChecked = true; return; }
+  let found = false;
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async (c) => {
+      try {
+        const r = await fetch(`https://api.dexscreener.com/orders/v1/${encodeURIComponent(c.chain)}/${encodeURIComponent(c.id)}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const j = await r.json();
+        const o = (j?.orders ?? []).find((x) => x.type === "tokenProfile" && x.status === "approved");
+        paidCache[c.id] = { paid: Boolean(o), since: o?.paymentTimestamp ?? null, at: now };
+        if (o) found = true;
+      } catch {}
+    }));
+  }
+  const keys = Object.keys(paidCache);
+  if (keys.length > 800) for (const k of keys.slice(0, keys.length - 800)) delete paidCache[k];
+  store.set("paid", paidCache);
+  state.paidChecked = true;
+  if (state.view === "today") render({ quiet: true });
+  else if (found) render({ quiet: true });
+}
 function sectionFact(sec, c) {
-  if (sec === "holding") return `Vol ${money(c.vol24)} · ${c.peakPrice > 0 ? Math.min(100, Math.round((priceOf(c) / c.peakPrice) * 100)) : "—"}% of its high`;
-  if (sec === "paid") return c.dexPaid?.since ? `Profile paid ${ago(c.dexPaid.since)}` : "Paid DexScreener profile";
+  if (sec === "holding") return `Vol ${money(c.vol24)} · ${Math.min(100, Math.round((priceOf(c) / Math.max(c.peakPrice ?? 0, priceOf(c))) * 100))}% of its high`;
+  if (sec === "paid") { const p = paidOf(c); return p?.since ? `Profile paid ${ago(p.since)}` : "Paid DexScreener profile"; }
   if (sec === "fomo") return `${c.fomo.holders} FOMO trader${c.fomo.holders === 1 ? "" : "s"} holding`;
   if (sec === "dev") return `@${c.dev.handle} · ${c.dev.how}`;
   const k = latestCall(c.id, sec);
@@ -263,23 +328,30 @@ function sparkPath(rows, w, h) {
 function viewToday() {
   const d = state.data, now = d.asOf;
   const today = d.today.map((id) => state.byId.get(id)).filter(Boolean);
-  const title = esc(d.group.title ?? "your group");
+  const title = esc(groupName(d.group.title));
   const lead = today.length
     ? `${today.length} coin${today.length === 1 ? "" : "s"} scanned in ${title} in the last 24 hours, sorted by what Trackback sees in each. <span data-updated>Updated ${ago(now)}.</span>`
     : `Nothing scanned in ${title} in the last 24 hours. <span data-updated>Updated ${ago(now)}.</span>`;
   const best = today.filter((c) => sinceOf(c) >= 1.5).sort((a, b) => sinceOf(b) - sinceOf(a))[0];
   const hero = best ? `<button class="hero press" data-open="${esc(best.id)}" data-id="${esc(best.id)}"><span class="hero-top">${logoHtml(best)}<span><span class="hero-kicker">Biggest move today</span><br><span class="hero-sym">$${esc(best.symbol)}</span></span></span><div class="hero-x up" data-since="${esc(best.id)}">${multText(sinceOf(best))}<span></span></div><div class="hero-sub">since the group scanned it at ${money(best.scanMcap)} · now <span data-mcap="${esc(best.id)}">${money(mcapOf(best))}</span></div>${(d.candles[best.id] ?? []).length > 1 ? `<svg viewBox="0 0 320 64" preserveAspectRatio="none" aria-hidden="true"><path d="${sparkPath(d.candles[best.id].slice(-36), 320, 64)}" fill="none" stroke="var(--up)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : ""}</button>` : "";
-  const SHOW = 3;
-  const secs = d.sectionsInfo.map((s) => {
-    const ids = d.sections[s.id] ?? [];
-    if (!ids.length) return "";
-    const open = state.open[s.id], list = ids.map((id) => state.byId.get(id)).filter(Boolean);
+  const SHOW = 3, sections = liveSections();
+  // Sections with coins first; an empty one keeps its place below with one line on why, so the page never changes shape
+  // without saying so.
+  const infos = [...d.sectionsInfo].sort((a, b) => Number(!(sections[a.id] ?? []).length) - Number(!(sections[b.id] ?? []).length));
+  const secs = infos.map((s) => {
+    const list = (sections[s.id] ?? []).map((id) => state.byId.get(id)).filter(Boolean);
+    const rule = RULES[s.id] ?? s.rule;
+    if (!list.length) {
+      const why = s.id === "paid" && !state.paidChecked ? "Checking DexScreener…" : EMPTY[s.id] ?? "None today.";
+      return `<section aria-labelledby="sec-${esc(s.id)}"><div class="sec-head"><h2 id="sec-${esc(s.id)}">${esc(s.title)}<span>0</span></h2><p>${esc(rule)}</p></div><div class="group"><div class="row" style="cursor:default"><div class="row-in" style="min-height:52px"><span class="row-main muted" style="font-size:15px">${esc(why)}</span></div></div></div></section>`;
+    }
+    const open = state.open[s.id];
     const rows = (open ? list : list.slice(0, SHOW)).map((c) => coinRow(c, sectionFact(s.id, c))).join("");
     const more = list.length > SHOW ? `<button class="more" data-more="${esc(s.id)}" aria-expanded="${open ? "true" : "false"}">${open ? "Show fewer" : `Show all ${list.length}`}</button>` : "";
-    return `<section aria-labelledby="sec-${esc(s.id)}"><div class="sec-head"><h2 id="sec-${esc(s.id)}">${esc(s.title)}<span>${list.length}</span></h2><p>${esc(s.rule)}</p></div><div class="group">${rows}${more}</div></section>`;
+    return `<section aria-labelledby="sec-${esc(s.id)}"><div class="sec-head"><h2 id="sec-${esc(s.id)}">${esc(s.title)}<span>${list.length}</span></h2><p>${esc(rule)}</p></div><div class="group">${rows}${more}</div></section>`;
   }).join("");
-  const empty = secs ? "" : `<div class="empty"><h2>Quiet so far</h2><p>Coins land here as the group scans them. Paste a contract in the group chat and Trackback starts watching it.</p></div>`;
-  return `<div class="large"><h1>Today</h1><p class="lead">${lead}</p></div>${hero}<div class="sections">${secs}</div>${empty}`;
+  const empty = today.length || Object.values(sections).some((v) => v.length) ? "" : `<div class="empty"><h2>Quiet so far</h2><p>Coins land here as the group scans them. Paste a contract in the group chat and Trackback starts watching it.</p></div>`;
+  return `<div class="large"><h1>Today</h1><p class="lead">${lead}</p></div>${hero}${empty || `<div class="sections">${secs}</div>`}`;
 }
 
 function viewAlerts() {
@@ -417,10 +489,10 @@ function shell() {
 }
 function navLeft() {
   // In Telegram its own back button (top left) does this; a second one in the page would be noise.
-  if (state.view === "coin") return tg?.BackButton ? "" : `<button class="back-btn" id="back" aria-label="Back">${ICON.back}${esc({ today: "Today", alerts: "Alerts", record: "Record" }[state.from] ?? "Back")}</button>`;
+  if (state.view === "coin") return tg?.initData && tg?.BackButton ? "" : `<button class="back-btn" id="back" aria-label="Back">${ICON.back}${esc({ today: "Today", alerts: "Alerts", record: "Record" }[state.from] ?? "Back")}</button>`;
   const g = state.groups.find((x) => x.id === state.groupId);
   const many = state.groups.length > 1;
-  return `<button class="group-btn${many ? " press" : ""}" id="group-btn" ${many ? "" : 'aria-disabled="true"'} aria-label="${many ? "Switch group" : "Group"}"><img src="logo.jpg" alt=""><span>${esc(g?.title ?? "Trackback")}</span>${many ? ICON.chevronDown : ""}</button>`;
+  return `<button class="group-btn${many ? " press" : ""}" id="group-btn" ${many ? "" : 'aria-disabled="true"'} aria-label="${many ? "Switch group" : "Group"}"><img src="logo.jpg" alt=""><span>${esc(g?.title ? groupName(g.title) : "Trackback")}</span>${many ? ICON.chevronDown : ""}</button>`;
 }
 function render({ quiet = false, transition = null } = {}) {
   if (!state.data) return;
@@ -562,7 +634,11 @@ function openSheet() {
     closeSheet();
     if (id === state.groupId) return;
     haptic.pick();
-    try { await loadGroup(id); state.view = "today"; state.open = {}; render(); refreshLive(); } catch { note("Couldn't load that group"); }
+    const prev = state.groupId;
+    state.groupId = id; state.view = "today"; scrollTo(0, 0);
+    $("#nav-left").innerHTML = navLeft();
+    $("#view").innerHTML = skeleton();
+    try { await loadGroup(id); state.open = {}; state.paidChecked = false; render(); refreshLive(); checkPaid(); } catch { state.groupId = prev; render(); note("Couldn't load that group"); }
   });
 }
 function closeSheet() {
@@ -570,6 +646,12 @@ function closeSheet() {
   scrim?.classList.remove("on"); sheet?.classList.remove("on");
   setTimeout(() => { scrim?.remove(); sheet?.remove(); }, 320);
   if (state.view !== "coin") tg?.BackButton?.hide();
+}
+
+/** Placeholder rows while a group loads: the page's own shape, never a blank screen. */
+function skeleton() {
+  const row = `<div class="row" style="cursor:default"><div class="row-in"><span class="skel" style="width:38px;height:38px;border-radius:50%;flex:none"></span><div class="row-main"><span class="skel" style="width:46%;height:14px"></span><span class="skel" style="width:70%;height:11px;margin-top:8px"></span></div><div class="row-end"><span class="skel" style="width:54px;height:14px;margin-left:auto"></span><span class="skel" style="width:40px;height:11px;margin:8px 0 0 auto"></span></div></div></div>`;
+  return `<div class="large"><span class="skel" style="width:140px;height:34px"></span><span class="skel" style="width:80%;height:13px;margin-top:12px"></span></div><div class="sections">${[0, 1].map(() => `<section><div class="sec-head"><span class="skel" style="width:52%;height:18px"></span></div><div class="group">${row.repeat(3)}</div></section>`).join("")}</div>`;
 }
 
 // ── Splash, onboarding, problems ──────────────────────────────────────────
@@ -588,8 +670,8 @@ async function onboarded() {
 }
 function markOnboarded() { store.set("onboarded", true); try { tg?.CloudStorage?.setItem?.("onboarded", "1"); } catch {} }
 function showOnboarding() {
-  const d = state.data, title = esc(d.group.title ?? "your group");
-  const sample = (d.calls ?? []).slice(0, 3).map((k) => ({ k, c: state.byId.get(k.id) })).filter((x) => x.c);
+  const d = state.data, title = esc(groupName(d.group.title));
+  const sample =(d.calls ?? []).slice(0, 3).map((k) => ({ k, c: state.byId.get(k.id) })).filter((x) => x.c);
   const visual1 = sample.length ? `<div class="group">${sample.map(({ k, c }) => `<div class="row" style="cursor:default"><div class="row-in">${logoHtml(c)}<div class="row-main"><div style="font-size:15px"><b>$${esc(c.symbol)}</b> ${esc(k.label)}</div><span class="fact">${esc(cap1(ago(k.t)))}</span></div></div></div>`).join("")}</div>` : `<div class="card" style="text-align:center;font-size:15px;color:var(--secondary)">Calls appear here as Trackback makes them.</div>`;
   const secCounts = d.sectionsInfo.map((s) => ({ s, n: (d.sections[s.id] ?? []).length })).filter((x) => x.n).slice(0, 4);
   const visual2 = secCounts.length ? `<div class="group">${secCounts.map(({ s, n }) => `<div class="row" style="cursor:default"><div class="row-in" style="min-height:52px"><div class="row-main" style="font-size:16px;font-weight:600;letter-spacing:-0.015em">${esc(s.title)}</div><span class="muted">${n}</span></div></div>`).join("")}</div>` : `<div class="card" style="text-align:center;font-size:15px;color:var(--secondary)">Today's coins, in sections.</div>`;
@@ -613,7 +695,7 @@ function showOnboarding() {
     pagesEl.style.translate = `${-i * W()}px 0`;
     $$(".page", el).forEach((p, k) => p.classList.toggle("on", k === i));
     $$("[data-dot]", el).forEach((b, k) => b.setAttribute("aria-current", k === i ? "step" : "false"));
-    $("#ob-next", el).textContent = i === 2 ? `Open ${d.group.title ?? "Trackback"}` : "Continue";
+    $("#ob-next", el).textContent = i === 2 ? `Open ${groupName(d.group.title)}` : "Continue";
   };
   const done = () => { markOnboarded(); haptic.ok(); el.style.transition = "opacity 300ms var(--ease)"; el.style.opacity = "0"; setTimeout(() => el.remove(), 320); };
   el.addEventListener("click", (e) => {
