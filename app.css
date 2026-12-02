@@ -26,6 +26,10 @@
   --chip-on-ink: #000000;
   --bar: rgb(0 0 0 / 0.74);
   --image-outline: rgb(255 255 255 / 0.1);
+  --card: rgb(255 255 255 / 0.035);
+  --card-edge: rgb(255 255 255 / 0.09);
+  --card-press: rgb(255 255 255 / 0.07);
+  --card-lift: 0 0 0 transparent;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --font: "Satoshi", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --display: "Clash Display", "Satoshi", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -36,7 +40,7 @@
 }
 :root[data-scheme="light"] {
   color-scheme: light;
-  --ground: #ffffff;
+  --ground: #f4f4f6;
   --graphite: #f5f5f7;
   --raised: #f2f2f4;
   --line: rgb(0 0 0 / 0.09);
@@ -54,6 +58,10 @@
   --chip-on-ink: #ffffff;
   --bar: rgb(255 255 255 / 0.82);
   --image-outline: rgb(0 0 0 / 0.1);
+  --card: #ffffff;
+  --card-edge: rgb(0 0 0 / 0.08);
+  --card-press: #f5f5f7;
+  --card-lift: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.03);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -127,7 +135,7 @@ main { max-width: 760px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 0
 .chip[aria-pressed="true"] span { color: inherit; opacity: 0.55; }
 .chip[data-empty="true"]:not([aria-pressed="true"]) { color: var(--fog); }
 .rule { margin: 12px 16px 0; font-size: 13px; line-height: 1.4; color: var(--fog); }
-.list-head { display: flex; justify-content: space-between; margin: 20px 16px 2px; font-size: 13px; color: var(--fog); }
+.list-head { display: flex; justify-content: space-between; margin: 20px 16px 8px; padding: 0 14px; font-size: 13px; color: var(--fog); }
 
 /* ── Rows: logo, ticker over one fact, the scan line, the move ─────────── */
 .row { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; transition: background-color 120ms ease-out; }
@@ -136,6 +144,16 @@ main { max-width: 760px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 0
 .row:last-child::after { display: none; }
 .row.static { cursor: default; }
 .row.static:active { background: transparent; }
+/* Each coin in a list is its own card: a fine outline, a faint fill, 8px of air between. The outline is structure, so it
+   stays a hairline; light mode adds the softest lift. The group sheet keeps plain rows: it is a menu, not a list of coins. */
+.list { display: flex; flex-direction: column; gap: 8px; padding: 0 16px; }
+.list > .row { min-height: 68px; padding: 12px 14px 12px 12px; border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge), var(--card-lift); }
+.list > .row::after { display: none; }
+.list > .row:active { background: var(--card-press); }
+.list > .row.static:active { background: var(--card); }
+.sheet .list { gap: 0; padding: 0; }
+.sheet .list > .row { min-height: 54px; padding: 10px 16px; border-radius: 0; background: transparent; box-shadow: none; }
+.sheet .list > .row:active { background: var(--chip); }
 .row-main { flex: 1; min-width: 0; }
 .sym { display: block; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { display: block; margin-top: 2px; font-size: 13px; color: var(--fog); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -148,7 +166,8 @@ main { max-width: 760px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 0
 .when { display: block; margin-top: 2px; font-size: 13px; color: var(--fog); white-space: nowrap; }
 .flash-up { color: var(--green) !important; transition: none !important; }
 .flash-down { color: var(--red) !important; transition: none !important; }
-.more { display: block; width: 100%; padding: 14px 16px 4px 68px; border: 0; background: none; color: var(--green); font-size: 15px; text-align: left; cursor: pointer; }
+.more { display: block; width: calc(100% - 32px); min-height: 48px; margin: 8px 16px 0; padding: 0 16px; border: 0; border-radius: 16px; background: transparent; box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--green); font-size: 15px; font-weight: 500; text-align: center; cursor: pointer; transition: background-color 120ms ease-out; }
+.more:active { background: var(--card-press); }
 .none { margin: 8px 16px 0; padding: 18px 0; font-size: 15px; color: var(--fog); }
 
 .logo { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; color: var(--fog); background: var(--raised); }
@@ -255,7 +274,8 @@ main { max-width: 760px; margin: 0 auto; padding: calc(var(--safe-top) + 48px) 0
 .btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 16px; border: 0; border-radius: 14px; font-size: 17px; font-weight: 600; cursor: pointer; }
 .btn-primary { flex: 1; background: var(--green-fill); color: var(--green-ink); }
 .btn-plain { background: var(--chip); color: var(--paper); }
-.dock .btn-plain { background: var(--raised); }
+.dock .btn-plain { background: var(--raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+:root[data-scheme="light"] .dock .btn-plain { background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge), var(--card-lift); }
 .btn-icon { flex: none; width: 50px; padding: 0; }
 .swap { display: grid; place-items: center; }
 .swap svg { grid-area: 1 / 1; transition: opacity 200ms cubic-bezier(0.2, 0, 0, 1), scale 200ms cubic-bezier(0.2, 0, 0, 1), filter 200ms cubic-bezier(0.2, 0, 0, 1); }

@@ -80,7 +80,7 @@ function applyScheme() {
   // Telegram's own theme inside Telegram; the device's setting anywhere else.
   const scheme = tg?.initData ? (tg.colorScheme === "light" ? "light" : "dark") : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   document.documentElement.dataset.scheme = scheme;
-  const bg = scheme === "light" ? "#ffffff" : "#000000";
+  const bg = scheme === "light" ? "#f4f4f6" : "#000000"; // the page's own ground, so Telegram's bars run into it seamlessly
   $('meta[name="theme-color"]')?.setAttribute("content", bg);
   try { tg?.setHeaderColor?.(bg); tg?.setBackgroundColor?.(bg); tg?.setBottomBarColor?.(bg); } catch {}
 }
