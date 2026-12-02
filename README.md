@@ -1,8 +1,11 @@
 # Trackback Mini App
 
-The Telegram Mini App for [Trackback](https://t.me/Track_backbot): every coin your group scans, sorted by what Trackback sees in it, live alerts and how each call has done since, and Trackback's own track record.
+The Telegram Mini App behind @Track_backbot's **Open Trackback** button. Plain HTML, CSS and JavaScript, no build step.
 
-It's a static page served by GitHub Pages. Its data comes from Trackback's own server, which answers only requests signed by Telegram for someone in the group. Prices of the coins on screen are refreshed from DexScreener in the phone itself. This repository holds no keys and no group data.
+- `index.html`: the page (Telegram's SDK, then `app.css` and `app.js`).
+- `app.js`: the screens: Today, Coins, Alerts, Record, the coin page, search, groups, onboarding.
+- `lib.js`: the logic without the page: formatting, price freshness, chart data, what each check established, list order, group loading. It's tested by `node --test tests/*.test.mjs` in the source archive.
+- `mock.js` and `fixtures/`: **sample mode**, synthetic data only. Open `?fixture=busy` (or `stale`, `refresh-fails`, `empty`, `server-down`, `expired`) to try the app without Telegram. It never reaches the live server or live prices, and it's labelled "Sample data" on screen.
+- `logo.jpg`: the Trackback logo.
 
-- `index.html`, `app.css`, `app.js`: the app, no build step.
-- Opened outside Telegram it says so; it needs Telegram's sign-in to show anything.
+Live data comes from the bot's app server (`?api=…`), which checks Telegram's signature on every request and shows each person only the groups they're in.
