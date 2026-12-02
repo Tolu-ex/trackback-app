@@ -164,7 +164,7 @@ export function peakSince({ candles = [], at, scale = 1, peakPrice = 0, quotePri
 // is a fact about the coin, not a sign it's safe, so neither is ever drawn as a pass.
 export function devCheck(c, now) {
   if (c.dev) return { state: "found", value: `@${c.dev.handle}`, detail: c.dev.how ? cap1(c.dev.how) : "Found by Trackback's dev check", caution: "A lead to look into, not a safety check." };
-  if (c.checks?.devAt) return { state: "none", value: "No dev found", detail: `Searched ${ago(c.checks.devAt, now)}` };
+  if (c.checks?.devAt) return { state: "none", value: "No trusted dev found", detail: `Searched ${ago(c.checks.devAt, now)}. Any candidate it saw didn't meet its rules.` };
   return { state: "unchecked", value: "Not checked yet", detail: "Trackback hasn't searched for this coin's dev." };
 }
 export function fomoCheck(c, now) {
