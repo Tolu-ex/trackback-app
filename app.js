@@ -24,8 +24,6 @@ function priceText(p) {
   const zeros = Math.floor(-Math.log10(p));
   return `$${p.toFixed(Math.min(12, zeros + 4))}`;
 }
-const multText = (x) => (!(x > 0) ? "—" : x >= 1 ? `×${x >= 100 ? Math.round(x) : x.toFixed(2)}` : `−${Math.round((1 - x) * 100)}%`);
-const changeText = (r) => (!Number.isFinite(r) ? "—" : `${r >= 0 ? "+" : "−"}${Math.abs(r * 100) >= 100 ? Math.round(Math.abs(r * 100)) : Math.abs(r * 100).toFixed(1)}%`);
 const toMs = (t) => (t && t < 1e12 ? t * 1000 : t);
 function ago(t, now = Date.now()) {
   const s = Math.max(0, Math.round((now - toMs(t)) / 1000));
@@ -195,33 +193,26 @@ async function refreshLive(only = null) {
 /** Live numbers into what's already drawn, each flashing its direction once. */
 function patchLive() {
   // The first live price only replaces the bot's reading, quietly; a flash marks a change after that.
-  for (const el of $$("[data-mcap]")) {
-    const c = state.byId.get(el.dataset.mcap); if (!c) continue;
-    const text = money(mcapOf(c));
+  for (const el of $$("[data-mc]")) {
+    const c = state.byId.get(el.dataset.mc); if (!c) continue;
+    const text = moneyShort(mcapOf(c));
     if (el.textContent !== text) { if (el.dataset.ticked && live(c)?.prev != null) flash(el, priceOf(c) >= live(c).prev); el.textContent = text; }
     if (live(c)) el.dataset.ticked = "1";
   }
-  for (const el of $$("[data-since]")) {
-    const c = state.byId.get(el.dataset.since); if (!c) continue;
-    const x = sinceOf(c);
-    el.firstChild.textContent = multText(x);
-    el.classList.toggle("up", x >= 1); el.classList.toggle("down", x < 1);
+  const mark = (el, x) => { el.textContent = moveText(x); el.classList.toggle("up", x >= 1); el.classList.toggle("down", x < 1); };
+  for (const el of $$("[data-since]")) { const c = state.byId.get(el.dataset.since); if (c) mark(el, sinceOf(c)); }
+  for (const el of $$("[data-after]")) { const c = state.byId.get(el.dataset.after), from = Number(el.dataset.from); if (c && from > 0) mark(el, priceOf(c) / from); }
+  // Each scan line ends at the live price, so it is drawn again when that moves.
+  for (const el of $$("[data-spark]")) {
+    const c = state.byId.get(el.dataset.spark), l = c && live(c);
+    if (l && el.dataset.drawn !== String(l.at)) { el.innerHTML = sparkSvg(c, Number(el.dataset.at), Number(el.dataset.base)); el.dataset.drawn = String(l.at); }
   }
-  for (const el of $$("[data-after]")) {
-    const c = state.byId.get(el.dataset.after), from = Number(el.dataset.from); if (!c || !(from > 0)) continue;
-    const r = priceOf(c) / from - 1;
-    el.textContent = changeText(r);
-    el.classList.toggle("up", r >= 0); el.classList.toggle("down", r < 0);
-  }
-  const big = $("[data-price-big]");
-  if (big) {
-    const c = state.byId.get(big.dataset.priceBig);
-    const text = money(mcapOf(c));
-    if (big.textContent !== text) { if (big.dataset.ticked && live(c)?.prev != null) flash(big, priceOf(c) >= live(c).prev); big.textContent = text; }
-    if (live(c)) big.dataset.ticked = "1";
-    const ch = $("[data-change]"); const l = live(c);
-    if (ch && l && Number.isFinite(l.change24)) { ch.textContent = changeText(l.change24 / 100); ch.className = l.change24 >= 0 ? "up" : "down"; }
-    const st = $("[data-live]"); if (st && l) st.innerHTML = `<span class="live-dot" aria-hidden="true"></span> Live`;
+  const q = $("[data-quote]");
+  if (q && !state.scrubbing) {
+    const c = state.byId.get(q.dataset.quote);
+    setQuote(c, null);
+    const chart = $("[data-chart]");
+    if (chart && live(c) && chart.dataset.drawn !== String(live(c).at)) drawChart();
   }
 }
 function flash(el, up) {
@@ -230,12 +221,20 @@ function flash(el, up) {
   el.classList.add(up ? "flash-up" : "flash-down");
   setTimeout(() => el.classList.remove("flash-up", "flash-down"), 650);
 }
+/** Times that say "ago" stay true while the app sits open. */
 function tickLabels() {
-  const el = $("[data-updated]");
-  if (el && state.data) el.textContent = `Updated ${ago(state.data.asOf)}.`;
+  if (state.view === "coin" && !state.scrubbing) { const c = state.byId.get(state.coinId); if (c) setQuote(c, null); }
 }
 
 // ── Pieces ────────────────────────────────────────────────────────────────
+// The idea the whole app hangs on: every coin is measured from the moment the group found it. One mark carries it,
+// the scan line: grey before the scan, then green while the coin is above its scan price and red while it's below.
+ICON.copy = '<svg class="i-a" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>';
+ICON.done = '<svg class="i-b" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+ICON.ok = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+ICON.none = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>';
+ICON.warn = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M12 6v8M12 18.5v.01"/></svg>';
+
 function logoHtml(c, cls = "logo") {
   const url = state.logos[c.id];
   return `<span class="${cls}" data-logo="${esc(c.id)}" aria-hidden="true">${esc(String(c.symbol ?? "?").slice(0, 2))}${url ? `<img alt="" src="${esc(url)}" onload="this.classList.add('on')" onerror="this.remove()">` : ""}</span>`;
@@ -249,25 +248,94 @@ function paintLogo(id) {
     el.append(img);
   }
 }
-/** One coin: its logo, ticker and one quiet line; on the right the group's number (× since scan) over its market cap. */
-function coinRow(c, meta, attrs = null) {
-  const x = sinceOf(c);
-  return `<button class="row" ${attrs ?? `data-open="${esc(c.id)}"`} data-id="${esc(c.id)}">${logoHtml(c)}<span class="row-main"><span class="sym">$${esc(c.symbol)}</span><span class="meta">${esc(meta)}</span></span><span class="row-end"><span class="x ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${multText(x)}</span><span class="mcap" data-mcap="${esc(c.id)}">${money(mcapOf(c))}</span></span></button>`;
-}
+/** A move against a reference price: +1.4%, −87%; from ×2 up, the multiple the group talks in. */
+const pct = (r) => (!Number.isFinite(r) ? "—" : `${r >= 0 ? "+" : "−"}${Math.abs(r) < 0.1 ? Math.abs(r * 100).toFixed(1) : Math.round(Math.abs(r * 100))}%`);
+const moveText = (x) => (!(x > 0) ? "—" : x >= 2 ? `×${x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2)}` : pct(x - 1));
 /** A call's name for a one-line row: "at a sharp zigzag floor, hourly chart" is "sharp zigzag (1h)". */
 const shortLabel = (l) => String(l).replace(/^(at (its|a) |back at its )/, "").replace(/zigzag floor/, "zigzag").replace(", hourly chart", " (1h)").replace(", 4-hour chart", " (4h)").replace(", daily chart", " (1d)");
 /** Two figures, for a crowded line: $1.6M, $331K. */
-const moneyShort = (n) => (!(n > 0) ? "—" : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${Math.round(n)}`);
+const moneyShort = (n) => (!(n > 0) ? "—" : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e8 ? `$${Math.round(n / 1e6)}M` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${Math.round(n)}`);
 const callsOf = (id) => (state.data?.calls ?? []).filter((k) => k.id === id);
 function latestCall(id, section) {
   const now = state.data?.asOf ?? Date.now();
   return (state.data?.calls ?? []).find((k) => k.id === id && k.section === section && now - k.t <= 24 * H) ?? null;
 }
+/** A moment, the way people say it: "now", "Today 14:05", "Yesterday 09:10", "Mon 22:40". */
+function clock(t) {
+  if (Date.now() - t < 5 * 60_000) return "now";
+  const d = new Date(t), hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === new Date(Date.now() - 24 * H).toDateString() ? "Yesterday" : d.toLocaleDateString([], { weekday: "short" });
+  return `${day} ${hm}`;
+}
+
+// ── The scan line ─────────────────────────────────────────────────────────
+/** What turns a price into a market cap: the supply, or what the bot's own reading implies. */
+const scaleOf = (c) => c.supply ?? (c.mcap && c.price ? c.mcap / c.price : 1);
+/** The coin's market cap through time: the bot's hourly closes, the moment `anchor` [t, price] exactly as it was (so the
+ *  line passes through the scan, or the call), and the live price now. */
+function seriesOf(c, anchor) {
+  const s = scaleOf(c), now = Date.now();
+  const pts = (state.data.candles?.[c.id] ?? []).filter((r) => r[4] > 0).map((r) => [Math.min(r[0] * 1000 + H, now - 1), r[4] * s]);
+  // The moment goes in only when the candles reach back to it; a line across days with no prices would be made up.
+  if (anchor?.[1] > 0 && pts.length && anchor[0] >= pts[0][0] - 2 * H) pts.push([anchor[0], anchor[1] * s]);
+  const m = mcapOf(c);
+  if (m > 0) pts.push([now, m]);
+  return pts.sort((a, b) => a[0] - b[0]);
+}
+const lerp = (a, b, t) => a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0] || 1);
+function valueAt(pts, t) {
+  if (!pts.length) return NaN;
+  if (t <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (pts[i][0] >= t) return lerp(pts[i - 1], pts[i], t);
+  return pts.at(-1)[1];
+}
+let uid = 0;
+/** The scan line's geometry and drawing. `from`: the window's start; `at`: the anchor moment; `base`: its market cap. */
+function scanLine(pts, { from, at, base, w, h, padX = 2, padY = 3, stroke = 1.5, wash = 0.16 }) {
+  let vis = pts.filter((p) => p[0] >= from);
+  const before = pts.filter((p) => p[0] < from).at(-1);
+  if (before && vis.length) vis = [[from, lerp(before, vis[0], from)], ...vis];
+  if (vis.length < 2 || !(base > 0)) return null;
+  const t0 = vis[0][0], t1 = vis.at(-1)[0];
+  let lo = Math.min(base, ...vis.map((p) => p[1])), hi = Math.max(base, ...vis.map((p) => p[1]));
+  if (hi - lo < hi * 0.004) { hi *= 1.01; lo *= 0.99; }
+  const x = (t) => padX + ((t - t0) / (t1 - t0 || 1)) * (w - 2 * padX);
+  const y = (v) => padY + ((hi - v) / (hi - lo)) * (h - 2 * padY);
+  const line = (list) => list.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("");
+  const pre = vis.filter((p) => p[0] <= at), post = vis.filter((p) => p[0] >= at);
+  const yb = y(base), n = ++uid;
+  let svg = `<path d="M${padX} ${yb.toFixed(1)}H${w - padX}" class="sl-base"/>`;
+  if (pre.length >= 2) svg += `<path d="${line(pre)}" class="sl-pre" stroke-width="${stroke}"/>`;
+  if (post.length >= 2) {
+    const p = line(post), area = `${p}L${x(post.at(-1)[0]).toFixed(1)} ${yb.toFixed(1)}L${x(post[0][0]).toFixed(1)} ${yb.toFixed(1)}Z`;
+    svg += `<defs><clipPath id="ab${n}"><rect x="0" y="-20" width="${w}" height="${(yb + 20).toFixed(1)}"/></clipPath><clipPath id="be${n}"><rect x="0" y="${yb.toFixed(1)}" width="${w}" height="${(h - yb + 20).toFixed(1)}"/></clipPath>`
+      + `<linearGradient id="ga${n}" gradientUnits="userSpaceOnUse" x1="0" y1="${padY}" x2="0" y2="${yb.toFixed(1)}"><stop offset="0" stop-color="var(--line-up)" stop-opacity="${wash}"/><stop offset="1" stop-color="var(--line-up)" stop-opacity="0"/></linearGradient>`
+      + `<linearGradient id="gb${n}" gradientUnits="userSpaceOnUse" x1="0" y1="${yb.toFixed(1)}" x2="0" y2="${h - padY}"><stop offset="0" stop-color="var(--line-down)" stop-opacity="0"/><stop offset="1" stop-color="var(--line-down)" stop-opacity="${wash}"/></linearGradient></defs>`
+      + `<path d="${area}" fill="url(#ga${n})" clip-path="url(#ab${n})"/><path d="${area}" fill="url(#gb${n})" clip-path="url(#be${n})"/>`
+      + `<path d="${p}" class="sl-up" stroke-width="${stroke}" clip-path="url(#ab${n})"/><path d="${p}" class="sl-dn" stroke-width="${stroke}" clip-path="url(#be${n})"/>`;
+  }
+  const end = vis.at(-1);
+  return { svg, x, y, yb, vis, t0, t1, end, up: end[1] >= base };
+}
+/** A row's scan line, 56 by 26: a short run-up, the moment, and everything since. */
+function sparkSvg(c, at, price) {
+  const pts = seriesOf(c, [at, price]);
+  const lead = Math.max(3 * H, 0.3 * (Date.now() - at));
+  const g = scanLine(pts, { from: at - lead, at, base: price * scaleOf(c), w: 56, h: 26, padX: 2.5, padY: 3 });
+  if (!g) return "";
+  return `<svg class="spark" viewBox="0 0 56 26" width="56" height="26" aria-hidden="true">${g.svg}<circle cx="${g.x(g.end[0]).toFixed(1)}" cy="${g.y(g.end[1]).toFixed(1)}" r="2" class="${g.up ? "fill-up" : "fill-dn"}"/></svg>`;
+}
+
+// ── Rows ──────────────────────────────────────────────────────────────────
+/** One coin: logo; ticker over one fact; its scan line; its move since the scan. */
+function coinRow(c, metaHtml, attrs = null) {
+  const x = sinceOf(c);
+  return `<button class="row" ${attrs ?? `data-open="${esc(c.id)}"`} data-id="${esc(c.id)}">${logoHtml(c)}<span class="row-main"><span class="sym">$${esc(c.symbol)}</span><span class="meta">${metaHtml}</span></span><span class="spark-slot" data-spark="${esc(c.id)}" data-at="${c.scannedAt}" data-base="${c.scanPrice}">${sparkSvg(c, c.scannedAt, c.scanPrice)}</span><span class="end"><span class="move ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${moveText(x)}</span><span class="when">${esc(ageShort(c.scannedAt))} ago</span></span></button>`;
+}
 // Worked out here, live, rather than taken from the bot's minute-old picture: "holding" moves with the price, and DEX paid
 // is read from DexScreener's own order records (the bot only checks the coins its gem rules look at).
 const RULES = {
-  all: "Every coin the group scanned in the last 24 hours, biggest move first.",
-  holding: "Over $100K traded in 24 hours and within 25% of its high since the scan.",
+  holding: "Over $100K traded in 24 hours, and within 25% of its high since the scan.",
   paid: "A paid DexScreener profile. A team spending money, not a sign it's safe.",
   fomo: "FOMO traders holding it, most first, where the smart-money check looked.",
   dev: "A dev Trackback found and trusts.",
@@ -318,56 +386,33 @@ async function checkPaid() {
   state.paidChecked = true;
   if (state.view === "today") render({ quiet: true });
 }
+/** The one fact a row shows under its ticker, chosen by what the list is about. */
 function sectionFact(sec, c) {
-  if (sec === "all") return `${chainName(c.chain)}, scanned ${ageShort(c.scannedAt)} ago`;
-  if (sec === "holding") return `${Math.min(100, Math.round((priceOf(c) / Math.max(c.peakPrice ?? 0, priceOf(c))) * 100))}% of its high, ${moneyShort(c.vol24)} traded`;
-  if (sec === "paid") { const p = paidOf(c); return p?.since ? `Profile paid ${ago(p.since)}` : "Paid DexScreener profile"; }
-  if (sec === "fomo") return `${c.fomo.holders} FOMO trader${c.fomo.holders === 1 ? "" : "s"} holding`;
-  if (sec === "dev") return `@${c.dev.handle}`;
+  if (sec === "all") return `<span data-mc="${esc(c.id)}">${moneyShort(mcapOf(c))}</span> market cap`;
+  if (sec === "holding") return esc(`${Math.min(100, Math.round((priceOf(c) / Math.max(c.peakPrice ?? 0, priceOf(c))) * 100))}% of its high, ${moneyShort(c.vol24)} traded`);
+  if (sec === "paid") { const p = paidOf(c); return esc(p?.since ? `Profile paid ${ago(p.since)}` : "Paid DexScreener profile"); }
+  if (sec === "fomo") return esc(`${c.fomo.holders} FOMO trader${c.fomo.holders === 1 ? "" : "s"} holding`);
+  if (sec === "dev") return esc(`@${c.dev.handle}`);
   const k = latestCall(c.id, sec);
-  return k ? `${cap1(shortLabel(k.label))}, ${ageShort(k.t)} ago` : chainName(c.chain);
+  return esc(k ? cap1(shortLabel(k.label)) : chainName(c.chain));
 }
 
 // ── Today ─────────────────────────────────────────────────────────────────
 function viewToday() {
   const d = state.data, today = d.today.map((id) => state.byId.get(id)).filter(Boolean);
-  const sections = liveSections(), name = esc(groupName(d.group.title));
+  const sections = liveSections();
   const counts = Object.fromEntries(d.sectionsInfo.map((s) => [s.id, (sections[s.id] ?? []).length]));
   const order = ["all", ...d.sectionsInfo.map((s) => s.id).sort((a, b) => Number(!counts[a]) - Number(!counts[b]))];
   const f = order.includes(state.filter) ? state.filter : "all";
   const chips = order.map((id) => { const n = id === "all" ? today.length : counts[id]; return `<button class="chip" data-filter="${id}" aria-pressed="${id === f}" data-empty="${!n}">${id === "all" ? "All" : esc(CHIP[id] ?? id)}<span>${n}</span></button>`; }).join("");
   const list = f === "all" ? [...today].sort((a, b) => (sinceOf(b) ?? 0) - (sinceOf(a) ?? 0)) : (sections[f] ?? []).map((id) => state.byId.get(id)).filter(Boolean);
-  const SHOW = 12, open = state.open[f];
+  const SHOW = 15, open = state.open[f];
   const rows = (open ? list : list.slice(0, SHOW)).map((c) => coinRow(c, sectionFact(f, c))).join("");
   const more = list.length > SHOW ? `<button class="more" data-more="${esc(f)}" aria-expanded="${open ? "true" : "false"}">${open ? "Show fewer" : `Show all ${list.length}`}</button>` : "";
   const none = list.length ? "" : `<p class="none">${esc(f === "paid" && !state.paidChecked ? "Checking DexScreener…" : f === "all" ? "Nothing scanned in the last 24 hours. Paste a contract in the group and Trackback starts watching it." : EMPTY[f])}</p>`;
-  const lead = `${today.length} coin${today.length === 1 ? "" : "s"} scanned in ${name} in the last 24 hours. <span data-updated>Updated ${ago(d.asOf)}.</span>`;
-  const strip = today.filter((c) => sinceOf(c) > 0).length >= 2 ? `<div class="strip" data-strip role="group" aria-label="Today's coins, placed by their move since the scan"></div>` : "";
-  return `<div class="title"><h1>Today</h1><p>${lead}</p></div>${strip}<div><div class="chips" role="group" aria-label="Show">${chips}</div><p class="rule">${esc(RULES[f] ?? "")}</p>${list.length ? `<div class="list-head"><span>Coin</span><span>Since scan</span></div>` : ""}<div class="list">${rows}</div>${more}${none}</div>`;
-}
-/** The day at a glance: every coin scanned today on one line, from its fall to its rise since the scan, logos stacked so none hides another. */
-function drawStrip() {
-  const host = $("[data-strip]");
-  if (!host) return;
-  const coins = state.data.today.map((id) => state.byId.get(id)).filter((c) => c && sinceOf(c) > 0);
-  const W = host.clientWidth, HGT = 168, mid = 72, R = 13, GAP = 29;
-  const lx = (x) => Math.log2(x);
-  let lo = Math.min(-1, ...coins.map((c) => lx(sinceOf(c)))), hi = Math.max(1, ...coins.map((c) => lx(sinceOf(c))));
-  lo = Math.max(lo, lx(0.1)); hi = Math.min(hi, lx(10));
-  const pos = (x) => R + ((Math.min(Math.max(lx(x), lo), hi) - lo) / (hi - lo)) * (W - 2 * R);
-  const placed = [], levels = [0, -29, 29, -56, 56];
-  const order = [...coins].sort((a, b) => (mcapOf(b) ?? 0) - (mcapOf(a) ?? 0));
-  for (const c of order) {
-    const px = pos(sinceOf(c));
-    const dy = levels.find((l) => placed.every((p) => Math.hypot(p.x - px, p.y - (mid + l)) >= GAP));
-    if (dy === undefined) continue; // too crowded to show without hiding another: the list below has it
-    placed.push({ c, x: px, y: mid + dy });
-  }
-  const best = placed.reduce((b, p) => (!b || sinceOf(p.c) > sinceOf(b.c) ? p : b), null);
-  const ticks = [[0.1, "−90%"], [0.5, "−50%"], [1, "Scan"], [2, "×2"], [5, "×5"], [10, "×10"]].filter(([x]) => lx(x) >= lo - 0.01 && lx(x) <= hi + 0.01);
-  host.style.height = `${HGT}px`;
-  host.innerHTML = `<div class="strip-axis" style="top:${mid}px"></div><div class="strip-scan" style="left:${pos(1)}px;top:${mid - 62}px;bottom:${HGT - mid - 62}px"></div>${ticks.map(([x, t]) => `<span class="strip-tick" style="left:${pos(x)}px">${t}</span>`).join("")}${placed.map((p) => `<button class="bubble" data-open="${esc(p.c.id)}" data-logo="${esc(p.c.id)}" aria-label="$${esc(p.c.symbol)}, ${esc(multText(sinceOf(p.c)))} since scan" style="left:${p.x.toFixed(1)}px;top:${p.y.toFixed(1)}px;--ring:${sinceOf(p.c) >= 1 ? "var(--green)" : "var(--red)"}">${esc(String(p.c.symbol).slice(0, 2))}</button>`).join("")}${best && sinceOf(best.c) >= 1.5 ? `<span class="strip-label up" style="left:${Math.min(Math.max(best.x, 50), W - 50).toFixed(1)}px;top:${(best.y <= mid ? best.y - R - 20 : best.y + R + 5).toFixed(1)}px">$${esc(best.c.symbol)} ${esc(multText(sinceOf(best.c)))}</span>` : ""}`;
-  for (const id of Object.keys(state.logos)) paintLogo(id);
+  const priced = today.filter((c) => sinceOf(c) > 0), up = priced.filter((c) => sinceOf(c) >= 1).length, down = priced.length - up;
+  const day = priced.length >= 2 ? `<div class="day" role="img" aria-label="${up} up and ${down} down since the scan"><div class="day-bar">${up ? `<i class="g" style="flex:${up}"></i>` : ""}${down ? `<i class="r" style="flex:${down}"></i>` : ""}</div><div class="day-legend"><span><b class="up">${up} up</b> since the scan</span><span><b class="down">${down} down</b></span></div></div>` : "";
+  return `<div class="head"><h1>Today</h1><p>${today.length} coin${today.length === 1 ? "" : "s"} scanned in the last 24 hours</p>${day}</div><div class="chips" role="group" aria-label="Show">${chips}</div>${f === "all" ? "" : `<p class="rule">${esc(RULES[f] ?? "")}</p>`}${list.length ? `<div class="list-head"><span>Coin</span><span>Since scan</span></div>` : ""}<div class="list">${rows}</div>${more}${none}`;
 }
 
 // ── Alerts ────────────────────────────────────────────────────────────────
@@ -383,13 +428,13 @@ function viewAlerts() {
     if (!groups.length || groups.at(-1).name !== name) groups.push({ name, items: [] });
     groups.at(-1).items.push(k);
   }
-  const chips = kinds.map(([id, label]) => `<button class="chip" data-kind="${id}" aria-pressed="${state.kind === id}">${label}<span>${id === "all" ? calls.length : calls.filter((k) => (id === "other" ? !k.section : k.section === id)).length}</span></button>`).join("");
+  const chips = kinds.map(([id, label]) => { const n = id === "all" ? calls.length : calls.filter((k) => (id === "other" ? !k.section : k.section === id)).length; return `<button class="chip" data-kind="${id}" aria-pressed="${state.kind === id}" data-empty="${!n}">${label}<span>${n}</span></button>`; }).join("");
   const body = groups.length ? groups.map((g) => `<div class="list-head"><span>${g.name}</span><span>Since the call</span></div><div class="list">${g.items.map((k) => {
     const c = state.byId.get(k.id); if (!c) return "";
-    const r = k.price > 0 ? priceOf(c) / k.price - 1 : NaN;
-    return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}">${logoHtml(c)}<span class="row-main"><span class="sym">$${esc(c.symbol)}</span><span class="meta">${esc(cap1(shortLabel(k.label)))}, ${esc(ago(k.t))}</span></span><span class="row-end"><span class="x ${r >= 0 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span><span class="mcap">at ${money(k.mcap)}</span></span></button>`;
+    const x = k.price > 0 ? priceOf(c) / k.price : NaN;
+    return `<button class="row" data-open="${esc(c.id)}" data-id="${esc(c.id)}">${logoHtml(c)}<span class="row-main"><span class="sym">$${esc(c.symbol)}</span><span class="meta">${esc(cap1(shortLabel(k.label)))}</span></span><span class="spark-slot" data-spark="${esc(c.id)}" data-at="${k.t}" data-base="${k.price}">${sparkSvg(c, k.t, k.price)}</span><span class="end"><span class="move ${x >= 1 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${k.price}">${moveText(x)}</span><span class="when">${esc(ageShort(k.t))} ago</span></span></button>`;
   }).join("")}</div>`).join("") : `<p class="none">${state.kind === "all" ? "No calls on the group's coins in the last 48 hours." : "None of this kind in the last 48 hours."}</p>`;
-  return `<div class="title"><h1>Alerts</h1><p>Every call Trackback made on the group's coins in the last 48 hours, and how each has done since.</p></div><div><div class="chips" role="group" aria-label="Show">${chips}</div>${body}</div>`;
+  return `<div class="head"><h1>Alerts</h1><p>Every call on the group's coins in the last 48 hours</p></div><div class="chips" role="group" aria-label="Show">${chips}</div>${body}`;
 }
 
 // ── Record ────────────────────────────────────────────────────────────────
@@ -401,86 +446,139 @@ const RECORD = [
   { title: "Holding after a run", verdict: "Not working", v: "down", sample: "607 coins, to 26 Oct", rows: [["Rose 50% before halving", 32, null], ["Halved first", 39, null]], note: "Lost money on paper in both halves of the test. Under review." },
 ];
 function meterHtml([label, ours, base]) {
-  return `<div class="meter"><div class="k">${esc(label)}</div><div class="meter-row"><div class="meter-track"><div class="meter-fill" style="width:${ours}%;background:var(--paper)"></div></div><span class="meter-val">${ours}%</span></div>${base == null ? "" : `<div class="meter-row"><div class="meter-track"><div class="meter-fill" style="width:${base}%;background:var(--dim)"></div></div><span class="meter-val fog" style="font-weight:500">${base}%</span></div>`}</div>`;
+  return `<div class="meter"><div class="k">${esc(label)}</div><div class="meter-row"><div class="meter-track"><div class="meter-fill" style="width:${ours}%;background:var(--paper)"></div></div><span class="meter-val">${ours}%</span></div>${base == null ? "" : `<div class="meter-row"><div class="meter-track"><div class="meter-fill" style="width:${base}%;background:var(--dim)"></div></div><span class="meter-val fog">${base}%</span></div>`}</div>`;
 }
 function viewRecord() {
-  return `<div class="title"><h1>Track record</h1><p>How each kind of call has done, wins and losses, against coins like it over the same days. From Trackback's own research.</p></div><div><div class="legend"><span><i style="background:var(--paper)"></i>Trackback's call</span><span><i style="background:var(--dim)"></i>What it's compared with</span></div>${RECORD.map((r) => `<section class="rec"><div class="rec-head"><h2>${esc(r.title)}</h2><span class="${r.v}">${esc(r.verdict)}</span></div><p>${esc(r.sample)}</p>${r.rows.map(meterHtml).join("")}<p style="margin-top:14px">${esc(r.note)}</p></section>`).join("")}</div>`;
+  return `<div class="head"><h1>Track record</h1><p>Each kind of call against coins like it, over the same days</p></div><div class="legend"><span><i style="background:var(--paper)"></i>Trackback's call</span><span><i style="background:var(--dim)"></i>Coins like it</span></div>${RECORD.map((r) => `<section class="rec"><div class="rec-head"><h2>${esc(r.title)}</h2><span class="${r.v}">${esc(r.verdict)}</span></div><p>${esc(r.sample)}</p>${r.rows.map(meterHtml).join("")}<p class="rec-note">${esc(r.note)}</p></section>`).join("")}`;
 }
 
 // ── Coin ──────────────────────────────────────────────────────────────────
 function viewCoin(id) {
   const c = state.byId.get(id);
   if (!c) return `<div class="empty"><h2>Not tracked any more</h2><p>Trackback stopped watching this coin.</p></div>`;
-  const x = sinceOf(c), peakX = c.scanPrice > 0 && c.peakPrice > 0 ? Math.max(c.peakPrice / c.scanPrice, x) : null;
-  const l = live(c), ch = Number.isFinite(l?.change24) ? l.change24 / 100 : Number.isFinite(c.change24) ? c.change24 / 100 : NaN;
-  const calls = callsOf(id);
-  const callRows = [...calls.map((k) => {
-    const r = k.price > 0 ? priceOf(c) / k.price - 1 : NaN;
-    return `<div class="row static" style="--inset:16px"><span class="row-main"><span class="sym" style="font-weight:500">${esc(cap1(k.label))}</span><span class="meta">${esc(cap1(ago(k.t)))} at ${money(k.mcap)}</span></span><span class="row-end"><span class="x ${r >= 0 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${k.price}">${changeText(r)}</span></span></div>`;
-  }), `<div class="row static" style="--inset:16px"><span class="row-main"><span class="sym" style="font-weight:500">Scanned in the group</span><span class="meta">${esc(cap1(ago(c.scannedAt)))} at ${money(c.scanMcap)}</span></span><span class="row-end"><span class="x ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${multText(x)}</span></span></div>`].join("");
-  const flags = c.audit?.flags ?? [];
-  const details = [
-    ["Dev", c.dev ? `@${c.dev.handle}` : "Not found yet", c.dev ? "" : "fog"],
-    ...(c.dev ? [["How it was found", cap1(c.dev.how), "fog"]] : []),
-    ["FOMO traders", c.fomo ? `${c.fomo.holders} holding $50 or more` : "Not checked", c.fomo ? "" : "fog"],
-    ...(c.audit ? (flags.length ? flags.map((f) => ["Contract warning", f, "down"]) : [["Contract", "No warnings found", "up"]]) : [["Contract", "Not checked yet", "fog"]]),
-    ["Liquidity", c.liq > 0 ? `${money(c.liq)}${mcapOf(c) > 0 ? `, ${c.liq / mcapOf(c) < 0.01 ? "under 1" : Math.round((c.liq / mcapOf(c)) * 100)}% of market cap` : ""}` : "—", ""],
-    ...(c.audit?.top10 != null ? [["Top 10 holders", `${Math.round(c.audit.top10)}% of supply`, c.audit.top10 >= 30 ? "down" : ""]] : []),
+  const s = scaleOf(c), group = groupName(state.data.group.title);
+  const named = c.name && c.name.toLowerCase() !== String(c.symbol).toLowerCase() ? `${c.name}, ` : "";
+  const sub = `${named}${chainName(c.chain)}`;
+  const ranges = [["scan", "Since scan"], ["1d", "24 hours"], ["3d", "3 days"]].map(([k, l]) => `<button data-tf="${k}" aria-pressed="${state.tf === k}">${l}</button>`).join("");
+  const peak = peakCap(c), scanCap = c.scanPrice > 0 ? c.scanPrice * s : c.scanMcap;
+  const top10 = c.audit?.top10 != null ? Math.round(c.audit.top10 * 100) : null;
+  const liqShare = c.liq > 0 && mcapOf(c) > 0 ? c.liq / mcapOf(c) : null;
+  const stats = [
+    ["At the scan", money(scanCap), clock(c.scannedAt)],
+    ["Highest since", money(peak), !(scanCap > 0) ? "" : peak / scanCap < 1.005 ? "Never above the scan" : `${moveText(peak / scanCap)} over the scan`],
     ["Traded, 24 hours", money(c.vol24), ""],
-  ].map(([k, v, cls]) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v ${cls}">${esc(v)}</span></div>`).join("");
-  const named = c.name && c.name.toLowerCase() !== String(c.symbol).toLowerCase() ? `${c.name} on ` : "On ";
-  const sub = `${named}${chainName(c.chain)}${c.launchedAt ? `, ${ageShort(c.launchedAt)} old` : ""}`;
-  return `<div class="coin-id">${logoHtml(c, "logo big")}<div style="min-width:0"><h1>$${esc(c.symbol)}</h1><span class="meta">${esc(sub)}</span></div></div>
-  <div class="coin-x"><div class="big ${x >= 1 ? "up" : "down"}" data-since="${esc(c.id)}">${multText(x)}</div><div class="sub">since the group scanned it ${esc(ago(c.scannedAt))}, at ${money(c.scanMcap)}</div></div>
-  <div class="coin-facts" data-id="${esc(c.id)}"><span><b data-price-big="${esc(c.id)}">${money(mcapOf(c))}</b> <span class="fog">market cap</span></span><span><b data-change class="${ch >= 0 ? "up" : "down"}">${changeText(ch)}</b> <span class="fog">24 hours</span></span><span data-live class="fog">${l ? '<span class="live-dot" aria-hidden="true"></span>Live' : esc(`Updated ${ago(c.checkedAt ?? state.data.asOf)}`)}</span></div>
-  <section class="chart-wrap" aria-label="Chart"><div class="chart-head"><span>${state.tf === "1h" ? "Hourly candles, market cap" : "4-hour candles, market cap"}</span><div class="seg" role="group" aria-label="Candle size"><button data-tf="1h" aria-pressed="${state.tf === "1h"}">1h</button><button data-tf="4h" aria-pressed="${state.tf === "4h"}">4h</button></div></div><div class="chart" data-chart="${esc(c.id)}" style="min-height:236px"></div><div class="chart-foot"><span>${peakX ? `Peak ${esc(multText(peakX))} since the scan` : ""}</span>${calls.length ? `<span><i class="diamond"></i>Trackback's calls</span>` : ""}</div></section>
-  <h2 class="block-title">Trackback's calls</h2><div class="list">${callRows}</div>
-  <h2 class="block-title">Details</h2><div>${details}</div>
-  <div class="actions"><button class="btn btn-primary press" data-dex="${esc(c.id)}">DexScreener</button><button class="btn btn-plain press" data-copy="${esc(c.id)}">Copy contract</button></div>`;
+    ["Liquidity", money(c.liq), liqShare == null ? "" : liqShare < 0.01 ? "Under 1% of market cap" : `${Math.round(liqShare * 100)}% of market cap`],
+    ["Top 10 wallets", top10 == null ? "Not checked" : `${top10}%`, top10 == null ? "" : "Of supply, pools left out", top10 >= 35 ? "down" : top10 == null ? "fog" : ""],
+    ["Launched", c.launchedAt ? cap1(ago(c.launchedAt)) : "—", ""],
+  ].map(([k, v, note, cls = ""]) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v ${cls}">${esc(v)}</div>${note ? `<div class="s">${esc(note)}</div>` : ""}</div>`).join("");
+  const events = [{ t: c.scannedAt, title: `Scanned in ${group}`, price: c.scanPrice, mcap: scanCap, scan: true }, ...callsOf(id).map((k) => ({ t: k.t, title: cap1(k.label), price: k.price, mcap: k.mcap }))].sort((a, b) => a.t - b.t);
+  const story = events.map((e) => { const x = e.price > 0 ? priceOf(c) / e.price : NaN; return `<li class="ev${e.scan ? " scan" : ""}"><i class="ev-dot" aria-hidden="true"></i><div class="ev-main"><div class="ev-title">${esc(e.title)}</div><div class="ev-meta">${esc(clock(e.t))}, at ${esc(money(e.mcap))}</div></div><span class="move ${x >= 1 ? "up" : "down"}" data-after="${esc(c.id)}" data-from="${e.price}">${moveText(x)}</span></li>`; }).join("");
+  const flags = c.audit?.flags ?? [], paid = paidOf(c), paidKnown = paid || paidCache[c.id];
+  const checks = [
+    ["Dev", c.dev ? `<button class="link" data-x="${esc(c.dev.handle)}">@${esc(c.dev.handle)}</button>` : "Not found yet", c.dev ? cap1(c.dev.how ?? "") : "", c.dev ? "ok" : "none"],
+    ["FOMO traders", c.fomo ? `${c.fomo.holders} holding` : "Not checked", c.fomo ? "Each with $50 or more in it" : "", c.fomo ? "ok" : "none"],
+    ["Contract", flags.length ? `${flags.length} warning${flags.length === 1 ? "" : "s"}` : c.audit ? "No warnings found" : "Not checked yet", flags.join(". "), flags.length ? "warn" : c.audit ? "ok" : "none"],
+    ["DEX profile", paid ? "Paid" : paidKnown ? "Not paid" : "Not checked", paid?.since ? `Paid ${ago(paid.since)}` : "", paid ? "ok" : "none"],
+  ].map(([k, v, note, kind]) => `<div class="check-row"><span class="glyph g-${kind}">${ICON[kind]}</span><div class="check-main"><div class="check-top"><span class="k">${esc(k)}</span><span class="v">${v.startsWith("<button") ? v : esc(v)}</span></div>${note ? `<div class="s">${esc(note)}</div>` : ""}</div></div>`).join("");
+  return `<div class="coin-head">${logoHtml(c, "logo big")}<div class="coin-name"><h1>$${esc(c.symbol)}</h1><div class="meta">${esc(sub)}</div></div></div>
+  <div class="quote"><div class="quote-label">Market cap<span class="live-tag" data-live hidden><i aria-hidden="true"></i>Live</span></div><div class="quote-big" data-quote="${esc(c.id)}">${money(mcapOf(c))}</div><div class="quote-sub" data-quote-sub></div></div>
+  <div class="chart" data-chart="${esc(c.id)}" role="img" aria-label="$${esc(c.symbol)} market cap since the scan. Drag along it to see any moment."></div>
+  <div class="range" role="group" aria-label="Chart range">${ranges}</div>
+  <h2 class="section-title">In ${esc(group)}</h2><ol class="story">${story}</ol>
+  <h2 class="section-title">Numbers</h2><div class="stats">${stats}</div>
+  <h2 class="section-title">Checks</h2><div class="checks">${checks}</div>`;
 }
-/** The coin's candles, edge to edge in market cap, Trackback's calls marked under their candles and the scan as a line. */
+/** The highest market cap since the scan: the bot's own peak, any candle's high since, or now. */
+function peakCap(c) {
+  const s = scaleOf(c), wick = Math.max(0, ...(state.data.candles?.[c.id] ?? []).filter((r) => r[0] * 1000 + H > c.scannedAt).map((r) => r[2] || 0));
+  return Math.max(c.peakPrice ?? 0, wick, priceOf(c)) * s;
+}
+function rangeFrom(c) {
+  const now = Date.now();
+  return state.tf === "1d" ? now - 24 * H : state.tf === "3d" ? now - 72 * H : c.scannedAt - Math.max(3 * H, 0.3 * (now - c.scannedAt));
+}
+/** The header's number: the live market cap, or the moment under the finger while the chart is dragged. */
+function setQuote(c, p = null) {
+  const big = $("[data-quote]"), sub = $("[data-quote-sub]");
+  if (!big || !c) return;
+  const base = c.scanPrice * scaleOf(c);
+  if (!p) {
+    const text = money(mcapOf(c));
+    if (big.textContent !== text && big.dataset.ticked && !big.dataset.held && live(c)?.prev != null) flash(big, priceOf(c) >= live(c).prev);
+    big.textContent = text; delete big.dataset.held;
+    if (live(c)) big.dataset.ticked = "1";
+    const x = sinceOf(c);
+    sub.innerHTML = `<b class="${x >= 1 ? "up" : "down"}">${moveText(x)}</b> since the group scanned it, ${esc(ago(c.scannedAt))}`;
+    const tag = $("[data-live]"); if (tag) tag.hidden = !live(c);
+    return;
+  }
+  big.textContent = money(p[1]); big.dataset.held = "1";
+  const x = p[1] / base, call = callsOf(c.id).find((k) => Math.abs(k.t - p[0]) < 30 * 60_000);
+  if (Math.abs(p[0] - c.scannedAt) < 60_000) sub.innerHTML = `The group scanned it, ${esc(clock(p[0]))}`;
+  else sub.innerHTML = `<b class="${x >= 1 ? "up" : "down"}">${moveText(x)}</b> ${p[0] < c.scannedAt ? "against the scan price" : "since the scan"}, ${esc(clock(p[0]))}${call ? `. ${esc(cap1(shortLabel(call.label)))}` : ""}`;
+}
+/** The coin's scan line, edge to edge: its high and low named where they happened, the scan as a ring, Trackback's calls
+ *  as dots, the live end breathing. Drag along it and the header follows the finger. */
 function drawChart() {
   const host = $("[data-chart]");
   if (!host) return;
   const c = state.byId.get(host.dataset.chart);
-  let rows = (state.data.candles?.[c.id] ?? []).filter((r) => r[4] > 0);
-  const scale = c.supply ?? (c.mcap && c.price ? c.mcap / c.price : 1);
-  if (state.tf === "4h") {
-    const out = new Map();
-    for (const r of rows) { const k = Math.floor(r[0] / 14400) * 14400, b = out.get(k); if (!b) out.set(k, [k, r[1], r[2], r[3], r[4], r[5] ?? 0]); else { b[2] = Math.max(b[2], r[2]); b[3] = Math.min(b[3], r[3]); b[4] = r[4]; b[5] += r[5] ?? 0; } }
-    rows = [...out.values()];
-  } else rows = rows.slice(-48);
-  if (rows.length < 2) { host.innerHTML = `<p class="fog" style="margin:0;padding:96px 16px;text-align:center;font-size:15px">Not enough candles yet for a chart.</p>`; return; }
-  const W = Math.max(280, Math.round(host.clientWidth)), HGT = 236, padL = 16, axis = 60, plotW = W - padL - axis, top = 12, ph = 160, vTop = 186, vH = 44;
-  const lo = Math.min(...rows.map((r) => r[3])) * scale, hi = Math.max(...rows.map((r) => r[2])) * scale, pad = (hi - lo) * 0.08 || hi * 0.05;
-  const y = (v) => top + ((hi + pad - v) / (hi - lo + 2 * pad)) * ph;
-  const slot = plotW / rows.length, bw = Math.max(1, Math.round(slot * 0.62)), vmax = Math.max(...rows.map((r) => r[5] ?? 0)) || 1;
-  const cx = (i) => Math.round(padL + slot * i + slot / 2) + 0.5;
-  let up = "", down = "", wu = "", wd = "", vu = "", vd = "";
-  rows.forEach((r, i) => {
-    const o = r[1] * scale, cl = r[4] * scale, isUp = cl >= o, x0 = cx(i);
-    const y1 = Math.min(y(o), y(cl)), bh = Math.max(1, Math.abs(y(cl) - y(o)));
-    const body = `M${(x0 - bw / 2).toFixed(1)} ${y1.toFixed(1)}h${bw}v${bh.toFixed(1)}h${-bw}z`, wick = `M${x0} ${y(r[2] * scale).toFixed(1)}V${y(r[3] * scale).toFixed(1)}`;
-    const vh = ((r[5] ?? 0) / vmax) * vH, vol = `M${(x0 - bw / 2).toFixed(1)} ${(vTop + vH - vh).toFixed(1)}h${bw}v${vh.toFixed(1)}h${-bw}z`;
-    if (isUp) { up += body; wu += wick; vu += vol; } else { down += body; wd += wick; vd += vol; }
-  });
-  const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
-  const step = state.tf === "4h" ? 14400 : 3600, idx = (t) => rows.findIndex((r) => t / 1000 >= r[0] && t / 1000 < r[0] + step);
-  const marks = callsOf(c.id).map((k) => { const i = idx(k.t); return i < 0 ? "" : `<path d="M${cx(i)} ${(y(rows[i][3] * scale) + 10).toFixed(1)}l4.5 4.5-4.5 4.5-4.5-4.5z" fill="var(--green)"/>`; }).join("");
-  const si = idx(c.scannedAt);
-  const scan = si >= 0 ? `<path d="M${cx(si)} ${top}V${top + ph}" stroke="var(--fog)" stroke-width="1" stroke-dasharray="2 3"/><text x="${cx(si) + 5}" y="${top + 10}" fill="var(--fog)" font-size="11">Scanned</text>` : "";
-  const nowV = mcapOf(c), tag = money(nowV), tagW = tag.length * 6.6 + 14, tagY = Math.min(Math.max(y(nowV), top + 9), top + ph - 9);
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${HGT}" width="${W}" height="${HGT}" role="img" aria-label="$${esc(c.symbol)} market cap, ${state.tf === "1h" ? "hourly" : "4-hour"} candles">
-    <path d="${ticks.map((t) => `M${padL} ${y(t).toFixed(1)}H${padL + plotW}`).join("")}" stroke="var(--line)" stroke-width="1"/>
-    ${scan}
-    <path d="${vu}" fill="var(--vol-up)"/><path d="${vd}" fill="var(--vol-down)"/>
-    <path d="${wu}" stroke="var(--green)" stroke-width="1"/><path d="${wd}" stroke="var(--red)" stroke-width="1"/>
-    <path d="${up}" fill="var(--green)"/><path d="${down}" fill="var(--red)"/>
-    ${marks}
-    ${ticks.map((t) => `<text x="${padL + plotW + 8}" y="${(y(t) + 4).toFixed(1)}" fill="var(--fog)" font-size="11">${esc(moneyShort(t))}</text>`).join("")}
-    <rect x="${(W - tagW - 6).toFixed(1)}" y="${(tagY - 9).toFixed(1)}" width="${tagW.toFixed(1)}" height="18" rx="5" fill="var(--green-fill)"/>
-    <text x="${(W - 6 - tagW / 2).toFixed(1)}" y="${(tagY + 4).toFixed(1)}" fill="var(--green-ink)" font-size="11" font-weight="600" text-anchor="middle">${esc(tag)}</text>
-  </svg>`;
+  if (!c) return;
+  const s = scaleOf(c), at = c.scannedAt, base = c.scanPrice * s;
+  const pts = seriesOf(c, [at, c.scanPrice]);
+  const W = Math.max(280, Math.round(host.clientWidth)), HGT = 236, PX = 16, PY = 30;
+  const g = scanLine(pts, { from: rangeFrom(c), at, base, w: W, h: HGT, padX: PX, padY: PY, stroke: 2, wash: 0.22 });
+  host.dataset.drawn = String(live(c)?.at ?? 0);
+  if (!g) { host.innerHTML = `<p class="chart-none">Not enough prices yet for a chart.</p>`; return; }
+  const post = g.vis;
+  // The high and low it reached in view, wicks included (the line itself joins hourly closes); the high since the scan
+  // is the same figure the Numbers below show.
+  const now = Date.now(), tOf = (r) => Math.min(r[0] * 1000 + H, now - 1);
+  const inView = (state.data.candles?.[c.id] ?? []).filter((r) => r[2] > 0 && r[3] > 0 && tOf(r) >= g.t0);
+  const hiR = inView.reduce((a, b) => (!a || b[2] > a[2] ? b : a), null), loR = inView.reduce((a, b) => (!a || b[3] < a[3] ? b : a), null);
+  const lineHi = post.reduce((a, b) => (b[1] > a[1] ? b : a)), lineLo = post.reduce((a, b) => (b[1] < a[1] ? b : a));
+  let hiP = hiR && hiR[2] * s >= lineHi[1] ? [tOf(hiR), hiR[2] * s] : lineHi;
+  const loP = loR && loR[3] * s <= lineLo[1] ? [tOf(loR), loR[3] * s] : lineLo;
+  if (at >= g.t0 && hiP[0] >= at && peakCap(c) > hiP[1]) hiP = [hiP[0], peakCap(c)];
+  const anchorOf = (px) => (px < 56 ? ["start", Math.max(px, 4)] : px > W - 56 ? ["end", Math.min(px, W - 4)] : ["middle", px]);
+  const label = (p, above) => { const [a, lx] = anchorOf(g.x(p[0])), ly = g.y(valueAt(post, p[0])); return { a, lx, ly: above ? ly - 11 : ly + 19, text: moneyShort(p[1]) }; };
+  const labels = [label(hiP, true), ...(Math.abs(g.y(valueAt(post, loP[0])) - g.y(valueAt(post, hiP[0]))) > 24 ? [label(loP, false)] : [])];
+  let ring = "";
+  if (at < g.t0) ring = `<text x="${PX}" y="${(g.yb > PY + 14 ? g.yb - 7 : g.yb + 16).toFixed(1)}" class="sl-note">Scan price, ${esc(moneyShort(base))}</text>`;
+  else {
+    const rx = g.x(at), ry = g.yb, clash = labels.some((l) => Math.abs(l.lx - rx) < 60 && Math.abs(l.ly - (ry - 12)) < 16);
+    const [a, lx] = anchorOf(rx);
+    ring = `<text x="${lx.toFixed(1)}" y="${(clash ? ry + 22 : ry - 12).toFixed(1)}" text-anchor="${a}" class="sl-note">Scanned</text><circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="4.5" class="sl-ring"/>`;
+  }
+  const dots = callsOf(c.id).filter((k) => k.t >= g.t0 && k.t <= g.t1).map((k) => `<circle cx="${g.x(k.t).toFixed(1)}" cy="${g.y(valueAt(post, k.t)).toFixed(1)}" r="3.5" class="sl-call"/>`).join("");
+  const ex = g.x(g.end[0]).toFixed(1), ey = g.y(g.end[1]).toFixed(1), tone = g.up ? "fill-up" : "fill-dn";
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${HGT}" width="${W}" height="${HGT}" aria-hidden="true">${g.svg}
+    ${labels.map((l) => `<text x="${l.lx.toFixed(1)}" y="${l.ly.toFixed(1)}" text-anchor="${l.a}" class="sl-note">${esc(l.text)}</text>`).join("")}
+    ${ring}${dots}
+    <circle cx="${ex}" cy="${ey}" r="4" class="${tone} sl-ping"/><circle cx="${ex}" cy="${ey}" r="4" class="${tone}"/>
+    <g class="cursor" visibility="hidden"><path d="M0 ${PY - 14}V${HGT - PY + 14}" class="cursor-line"/><circle r="5.5" class="cursor-dot"/></g></svg>`;
+  const svg = $("svg", host), cur = $(".cursor", svg), line = $(".cursor-line", cur), dot = $(".cursor-dot", cur);
+  let last = null;
+  const pick = (clientX) => {
+    const r = host.getBoundingClientRect(), px = ((clientX - r.left) / r.width) * W;
+    let best = post[0];
+    for (const p of post) if (Math.abs(g.x(p[0]) - px) < Math.abs(g.x(best[0]) - px)) best = p;
+    return best;
+  };
+  const show = (p) => {
+    if (p === last) return;
+    last = p;
+    const px = g.x(p[0]).toFixed(1);
+    line.setAttribute("transform", `translate(${px} 0)`);
+    dot.setAttribute("cx", px); dot.setAttribute("cy", g.y(p[1]).toFixed(1));
+    cur.setAttribute("visibility", "visible");
+    setQuote(c, p);
+    haptic.pick();
+  };
+  const end = () => { if (!state.scrubbing) return; state.scrubbing = false; last = null; cur.setAttribute("visibility", "hidden"); setQuote(c, null); };
+  host.onpointerdown = (e) => { state.scrubbing = true; try { host.setPointerCapture(e.pointerId); } catch {} show(pick(e.clientX)); };
+  host.onpointermove = (e) => { if (state.scrubbing || e.pointerType === "mouse") { state.scrubbing = true; show(pick(e.clientX)); } };
+  host.onpointerup = host.onpointercancel = host.onpointerleave = end;
 }
 
 // ── Shell and render ──────────────────────────────────────────────────────
@@ -493,9 +591,10 @@ function shell() {
     <button class="tab" data-tab="alerts">${ICON.alerts}Alerts</button>
     <button class="tab" data-tab="record">${ICON.record}Record</button>
   </nav>
+  <div class="dock" id="dock" aria-hidden="true"></div>
   <div class="notice" id="notice" role="status" aria-live="polite"></div>`;
   addEventListener("scroll", () => $("#nav")?.classList.toggle("scrolled", scrollY > 28), { passive: true });
-  addEventListener("resize", () => { drawChart(); drawStrip(); }, { passive: true });
+  addEventListener("resize", () => drawChart(), { passive: true });
   document.addEventListener("click", onClick);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshGroup(); refreshLive(); } });
 }
@@ -518,9 +617,11 @@ function render({ quiet = false, transition = null } = {}) {
   $("#nav-title").textContent = coin ? `$${coin.symbol}` : { today: "Today", alerts: "Alerts", record: "Track record" }[state.view];
   for (const t of $$(".tab")) t.setAttribute("aria-current", t.dataset.tab === (state.view === "coin" ? state.from : state.view) ? "page" : "false");
   $("#tabs").classList.toggle("hidden", state.view === "coin");
+  const dock = $("#dock");
+  if (coin) dock.innerHTML = `<button class="btn btn-primary press" data-dex="${esc(coin.id)}">Open on DexScreener</button><button class="btn btn-plain btn-icon press" data-copy="${esc(coin.id)}" aria-label="Copy contract"><span class="swap">${ICON.copy}${ICON.done}</span></button>`;
+  dock.classList.toggle("on", Boolean(coin)); dock.setAttribute("aria-hidden", String(!coin));
   if (tg?.BackButton && tg?.initData) state.view === "coin" ? tg.BackButton.show() : tg.BackButton.hide();
-  if (state.view === "coin") requestAnimationFrame(drawChart);
-  if (state.view === "today") requestAnimationFrame(drawStrip);
+  if (coin) { setQuote(coin, null); requestAnimationFrame(drawChart); }
   for (const id of Object.keys(state.logos)) paintLogo(id);
   patchLive();
 }
@@ -535,7 +636,7 @@ function go(view) {
 function openCoin(id) {
   haptic.tap();
   state.from = state.view === "coin" ? state.from : state.view;
-  state.view = "coin"; state.coinId = id; state.tf = "1h";
+  state.view = "coin"; state.coinId = id; state.tf = "scan"; state.scrubbing = false;
   state.scrollFrom = scrollY;
   scrollTo(0, 0);
   render({ transition: "push" });
@@ -554,6 +655,7 @@ function note(text) {
   n.textContent = text; n.classList.add("on");
   clearTimeout(note.t); note.t = setTimeout(() => n.classList.remove("on"), 1800);
 }
+function openOut(url) { haptic.tap(); tg?.openLink ? tg.openLink(url) : open(url, "_blank", "noopener"); }
 function onClick(e) {
   const t = e.target.closest("button, a");
   if (!t) return;
@@ -563,9 +665,13 @@ function onClick(e) {
   if (d.filter) { if (state.filter !== d.filter) { haptic.pick(); state.filter = d.filter; render({ quiet: true }); refreshLive(); } return; }
   if (d.more) { haptic.pick(); state.open[d.more] = !state.open[d.more]; render({ quiet: true }); refreshLive(); return; }
   if (d.kind) { if (state.kind !== d.kind) { haptic.pick(); state.kind = d.kind; render({ quiet: true }); refreshLive(); } return; }
-  if (d.tf) { if (state.tf !== d.tf) { haptic.pick(); state.tf = d.tf; for (const b of $$("[data-tf]")) b.setAttribute("aria-pressed", String(b.dataset.tf === d.tf)); drawChart(); const head = $(".chart-head > span"); if (head) head.textContent = d.tf === "1h" ? "Hourly candles, market cap" : "4-hour candles, market cap"; } return; }
-  if (d.dex) { const c = state.byId.get(d.dex); const url = c?.url && /^https:\/\/dexscreener\.com\//.test(c.url) ? c.url : `https://dexscreener.com/${encodeURIComponent(c.chain)}/${encodeURIComponent(c.id)}`; haptic.tap(); tg?.openLink ? tg.openLink(url) : open(url, "_blank", "noopener"); return; }
-  if (d.copy) { navigator.clipboard?.writeText(d.copy).then(() => { haptic.ok(); note("Contract copied"); }, () => note(d.copy)); return; }
+  if (d.tf) { if (state.tf !== d.tf) { haptic.pick(); state.tf = d.tf; for (const b of $$("[data-tf]")) b.setAttribute("aria-pressed", String(b.dataset.tf === d.tf)); drawChart(); } return; }
+  if (d.dex) { const c = state.byId.get(d.dex); return openOut(c?.url && /^https:\/\/dexscreener\.com\//.test(c.url) ? c.url : `https://dexscreener.com/${encodeURIComponent(c.chain)}/${encodeURIComponent(c.id)}`); }
+  if (d.x) return openOut(`https://x.com/${encodeURIComponent(d.x)}`);
+  if (d.copy) {
+    navigator.clipboard?.writeText(d.copy).then(() => { haptic.ok(); t.classList.add("done"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("done"), 1600); note("Contract copied"); }, () => note(d.copy));
+    return;
+  }
   if (t.id === "back") return goBack();
   if (t.id === "search-btn") return openSearch();
   if (t.id === "group-btn" && state.groups.length > 1) return openSheet();
@@ -615,7 +721,7 @@ function drawSearch() {
   const looksLikeContract = /^0x[0-9a-f]{40}$/i.test(raw) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw);
   const hits = (state.data?.coins ?? []).filter((c) => String(c.symbol).toLowerCase().startsWith(q) || String(c.name ?? "").toLowerCase().startsWith(q) || (q.length >= 4 && c.id.toLowerCase().includes(q)) || (q.startsWith("@") && c.dev && `@${c.dev.handle}`.toLowerCase().startsWith(q))).slice(0, 40);
   if (hits.length) {
-    body.innerHTML = `<div class="list-head"><span>${hits.length} in ${title}</span><span>Since scan</span></div><div class="list">${hits.map((c) => coinRow(c, `${chainName(c.chain)}${c.dev ? `, dev @${c.dev.handle}` : ""}`, `data-pick="${esc(c.id)}"`)).join("")}</div>`;
+    body.innerHTML = `<div class="list-head"><span>${hits.length} in ${title}</span><span>Since scan</span></div><div class="list">${hits.map((c) => coinRow(c, esc(`${chainName(c.chain)}${c.dev ? `, dev @${c.dev.handle}` : ""}`), `data-pick="${esc(c.id)}"`)).join("")}</div>`;
     for (const id of Object.keys(state.logos)) paintLogo(id);
     patchLive();
     return;
@@ -662,8 +768,8 @@ function closeSheet() {
 }
 /** Placeholder rows while a group loads: the page's own shape, never a blank screen. */
 function skeleton() {
-  const row = `<div class="row static"><span class="skel" style="width:40px;height:40px;border-radius:50%;flex:none"></span><span class="row-main"><span class="skel" style="width:42%;height:15px"></span><span class="skel" style="width:64%;height:11px;margin-top:8px"></span></span><span class="row-end"><span class="skel" style="width:52px;height:15px;margin-left:auto"></span><span class="skel" style="width:40px;height:11px;margin:8px 0 0 auto"></span></span></div>`;
-  return `<div class="title"><span class="skel" style="width:140px;height:34px"></span><span class="skel" style="width:80%;height:13px;margin-top:12px"></span></div><div class="strip"></div><div class="list">${row.repeat(6)}</div>`;
+  const row = `<div class="row static"><span class="skel" style="width:40px;height:40px;border-radius:50%;flex:none"></span><span class="row-main"><span class="skel" style="width:42%;height:15px"></span><span class="skel" style="width:64%;height:11px;margin-top:8px"></span></span><span class="skel" style="width:56px;height:22px;flex:none"></span><span class="skel" style="width:52px;height:15px;flex:none"></span></div>`;
+  return `<div class="head"><span class="skel" style="width:120px;height:34px"></span><span class="skel" style="width:62%;height:13px;margin-top:12px"></span><span class="skel" style="width:100%;height:6px;margin-top:22px"></span></div><div class="list" style="margin-top:56px">${row.repeat(7)}</div>`;
 }
 
 // ── Launch, onboarding, problems ──────────────────────────────────────────
