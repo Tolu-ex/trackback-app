@@ -68,7 +68,7 @@ const state = {
   groups: [], groupId: null, data: null, byId: new Map(), loadedAt: 0,
   view: "today", from: "today", coinId: null, tf: "1h", kind: "all", open: {},
   live: {}, logos: store.get("logos", {}), q: "", recent: store.get("recent", []),
-  firstPaint: true,
+  firstPaint: true, ct: store.get("chart", "line"),
 };
 const live = (c) => state.live[c.id];
 const priceOf = (c) => live(c)?.price ?? c.price;
@@ -231,6 +231,8 @@ function tickLabels() {
 // the scan line: grey before the scan, then green while the coin is above its scan price and red while it's below.
 ICON.copy = '<svg class="i-a" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>';
 ICON.done = '<svg class="i-b" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+ICON.line = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-6 4 3.5 5-7 4 4"/></svg>';
+ICON.candles = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v4M8 17v4M16 5v5M16 18v2"/><rect x="5.5" y="7" width="5" height="10" rx="1.2"/><rect x="13.5" y="10" width="5" height="8" rx="1.2"/></svg>';
 ICON.ok = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 ICON.none = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>';
 ICON.warn = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M12 6v8M12 18.5v.01"/></svg>';
@@ -277,7 +279,7 @@ function seriesOf(c, anchor) {
   const s = scaleOf(c), now = Date.now();
   const pts = (state.data.candles?.[c.id] ?? []).filter((r) => r[4] > 0).map((r) => [Math.min(r[0] * 1000 + H, now - 1), r[4] * s]);
   // The moment goes in only when the candles reach back to it; a line across days with no prices would be made up.
-  if (anchor?.[1] > 0 && pts.length && anchor[0] >= pts[0][0] - 2 * H) pts.push([anchor[0], anchor[1] * s]);
+  if (anchor?.[1] > 0 && (!pts.length || anchor[0] >= pts[0][0] - 2 * H)) pts.push([anchor[0], anchor[1] * s]);
   const m = mcapOf(c);
   if (m > 0) pts.push([now, m]);
   return pts.sort((a, b) => a[0] - b[0]);
@@ -302,17 +304,27 @@ function scanLine(pts, { from, at, base, w, h, padX = 2, padY = 3, stroke = 1.5,
   const x = (t) => padX + ((t - t0) / (t1 - t0 || 1)) * (w - 2 * padX);
   const y = (v) => padY + ((hi - v) / (hi - lo)) * (h - 2 * padY);
   const line = (list) => list.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("");
+  // Solid where there are prices; dotted across a stretch of more than 3 hours without any.
+  const at2 = (p) => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`;
+  const split = (list) => {
+    let solid = "", gap = "";
+    list.forEach((p, i) => {
+      if (!i) { solid += `M${at2(p)}`; return; }
+      if (p[0] - list[i - 1][0] > 3 * H) { gap += `M${at2(list[i - 1])}L${at2(p)}`; solid += `M${at2(p)}`; } else solid += `L${at2(p)}`;
+    });
+    return { solid, gap };
+  };
   const pre = vis.filter((p) => p[0] <= at), post = vis.filter((p) => p[0] >= at);
   const yb = y(base), n = ++uid;
   let svg = `<path d="M${padX} ${yb.toFixed(1)}H${w - padX}" class="sl-base"/>`;
-  if (pre.length >= 2) svg += `<path d="${line(pre)}" class="sl-pre" stroke-width="${stroke}"/>`;
+  if (pre.length >= 2) { const sp = split(pre); svg += `<path d="${sp.solid}" class="sl-pre" stroke-width="${stroke}"/>${sp.gap ? `<path d="${sp.gap}" class="sl-pre sl-gap" stroke-width="${stroke}"/>` : ""}`; }
   if (post.length >= 2) {
-    const p = line(post), area = `${p}L${x(post.at(-1)[0]).toFixed(1)} ${yb.toFixed(1)}L${x(post[0][0]).toFixed(1)} ${yb.toFixed(1)}Z`;
+    const p = line(post), sp = split(post), area = `${p}L${x(post.at(-1)[0]).toFixed(1)} ${yb.toFixed(1)}L${x(post[0][0]).toFixed(1)} ${yb.toFixed(1)}Z`;
     svg += `<defs><clipPath id="ab${n}"><rect x="0" y="-20" width="${w}" height="${(yb + 20).toFixed(1)}"/></clipPath><clipPath id="be${n}"><rect x="0" y="${yb.toFixed(1)}" width="${w}" height="${(h - yb + 20).toFixed(1)}"/></clipPath>`
       + `<linearGradient id="ga${n}" gradientUnits="userSpaceOnUse" x1="0" y1="${padY}" x2="0" y2="${yb.toFixed(1)}"><stop offset="0" stop-color="var(--line-up)" stop-opacity="${wash}"/><stop offset="1" stop-color="var(--line-up)" stop-opacity="0"/></linearGradient>`
       + `<linearGradient id="gb${n}" gradientUnits="userSpaceOnUse" x1="0" y1="${yb.toFixed(1)}" x2="0" y2="${h - padY}"><stop offset="0" stop-color="var(--line-down)" stop-opacity="0"/><stop offset="1" stop-color="var(--line-down)" stop-opacity="${wash}"/></linearGradient></defs>`
       + `<path d="${area}" fill="url(#ga${n})" clip-path="url(#ab${n})"/><path d="${area}" fill="url(#gb${n})" clip-path="url(#be${n})"/>`
-      + `<path d="${p}" class="sl-up" stroke-width="${stroke}" clip-path="url(#ab${n})"/><path d="${p}" class="sl-dn" stroke-width="${stroke}" clip-path="url(#be${n})"/>`;
+      + [[sp.solid, ""], [sp.gap, " sl-gap"]].filter(([dd]) => dd).map(([dd, k]) => `<path d="${dd}" class="sl-up${k}" stroke-width="${stroke}" clip-path="url(#ab${n})"/><path d="${dd}" class="sl-dn${k}" stroke-width="${stroke}" clip-path="url(#be${n})"/>`).join("");
   }
   const end = vis.at(-1);
   return { svg, x, y, yb, vis, t0, t1, end, up: end[1] >= base };
@@ -483,7 +495,7 @@ function viewCoin(id) {
   return `<div class="coin-head">${logoHtml(c, "logo big")}<div class="coin-name"><h1>$${esc(c.symbol)}</h1><div class="meta">${esc(sub)}</div></div></div>
   <div class="quote"><div class="quote-label">Market cap<span class="live-tag" data-live hidden><i aria-hidden="true"></i>Live</span></div><div class="quote-big" data-quote="${esc(c.id)}">${money(mcapOf(c))}</div><div class="quote-sub" data-quote-sub></div></div>
   <div class="chart" data-chart="${esc(c.id)}" role="img" aria-label="$${esc(c.symbol)} market cap since the scan. Drag along it to see any moment."></div>
-  <div class="range" role="group" aria-label="Chart range">${ranges}</div>
+  <div class="chart-bar"><div class="range" role="group" aria-label="Chart range">${ranges}</div><div class="ct" role="group" aria-label="Chart type"><button data-ct="line" aria-pressed="${state.ct !== "candles"}" aria-label="Line">${ICON.line}</button><button data-ct="candles" aria-pressed="${state.ct === "candles"}" aria-label="Candles">${ICON.candles}</button></div></div>
   <h2 class="section-title">In ${esc(group)}</h2><ol class="story">${story}</ol>
   <h2 class="section-title">Numbers</h2><div class="stats">${stats}</div>
   <h2 class="section-title">Checks</h2><div class="checks">${checks}</div>`;
@@ -517,18 +529,61 @@ function setQuote(c, p = null) {
   if (Math.abs(p[0] - c.scannedAt) < 60_000) sub.innerHTML = `The group scanned it, ${esc(clock(p[0]))}`;
   else sub.innerHTML = `<b class="${x >= 1 ? "up" : "down"}">${moveText(x)}</b> ${p[0] < c.scannedAt ? "against the scan price" : "since the scan"}, ${esc(clock(p[0]))}${call ? `. ${esc(cap1(shortLabel(call.label)))}` : ""}`;
 }
-/** The coin's scan line, edge to edge: its high and low named where they happened, the scan as a ring, Trackback's calls
- *  as dots, the live end breathing. Drag along it and the header follows the finger. */
+/** The coin's chart, as a line or as candles (the viewer's choice, remembered). Either way: grey before the scan, the scan
+ *  price dashed with a ring where it happened, the high and low named where they were reached, Trackback's calls as dots,
+ *  and the header following a finger dragged along it. */
 function drawChart() {
   const host = $("[data-chart]");
   if (!host) return;
   const c = state.byId.get(host.dataset.chart);
   if (!c) return;
+  host.dataset.drawn = String(live(c)?.at ?? 0);
+  return state.ct === "candles" ? drawCandles(host, c) : drawLine(host, c);
+}
+const CH = { H: 236, PX: 16, PY: 30 };
+const anchorAt = (px, W) => (px < 56 ? ["start", Math.max(px, 4)] : px > W - 56 ? ["end", Math.min(px, W - 4)] : ["middle", px]);
+/** The scan's mark: a ring on the dashed scan price, named; or, when the scan is older than the chart, the dashed line named. */
+function scanMark(rx, ry, inView, base, W, labels, blocked = () => false) {
+  if (!inView) return `<text x="${CH.PX}" y="${(ry > CH.PY + 14 ? ry - 7 : ry + 16).toFixed(1)}" class="sl-note">Scan price, ${esc(moneyShort(base))}</text>`;
+  const [a, lx] = anchorAt(rx, W), x0 = a === "start" ? lx : a === "end" ? lx - 48 : lx - 24, x1 = x0 + 48;
+  const free = (ly) => ly > 12 && ly < CH.H - 4 && !blocked(x0, x1, ly - 10, ly + 2) && !labels.some((l) => Math.abs(l.lx - rx) < 60 && Math.abs(l.ly - ly) < 14);
+  const ly = [ry - 12, ry + 22].find(free);
+  return `${ly == null ? "" : `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${a}" class="sl-note">Scanned</text>`}<circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="4.5" class="sl-ring"/>`;
+}
+const cursorSvg = () => `<g class="cursor" visibility="hidden"><path d="M0 ${CH.PY - 10}V${CH.H - CH.PY + 14}" class="cursor-line"/><circle r="5.5" class="cursor-dot"/><text y="${CH.PY - 16}" class="cursor-hl"></text></g>`;
+/** Dragging along the chart: the nearest point under the finger, its moment in the header, a light tick for each step. */
+function scrubbing(host, W, c, items) {
+  const svg = $("svg", host), cur = $(".cursor", svg), line = $(".cursor-line", cur), dot = $(".cursor-dot", cur), tag = $(".cursor-hl", cur);
+  let last = null;
+  const pick = (clientX) => {
+    const r = host.getBoundingClientRect(), px = ((clientX - r.left) / r.width) * W;
+    let best = items[0];
+    for (const it of items) if (Math.abs(it.px - px) < Math.abs(best.px - px)) best = it;
+    return best;
+  };
+  const show = (it) => {
+    if (it === last) return;
+    last = it;
+    line.setAttribute("transform", `translate(${it.px.toFixed(1)} 0)`);
+    dot.setAttribute("cx", it.px.toFixed(1)); dot.setAttribute("cy", it.py.toFixed(1));
+    // A candle's high and low ride on top of the cursor, so the header above never changes height mid-drag.
+    tag.textContent = it.hl ? `High ${moneyShort(it.hl[0])}, low ${moneyShort(it.hl[1])}` : "";
+    const [a, tx] = anchorAt(it.px, W);
+    tag.setAttribute("x", tx.toFixed(1)); tag.setAttribute("text-anchor", a);
+    cur.setAttribute("visibility", "visible");
+    setQuote(c, it.p);
+    haptic.pick();
+  };
+  const end = () => { if (!state.scrubbing) return; state.scrubbing = false; last = null; cur.setAttribute("visibility", "hidden"); setQuote(c, null); };
+  host.onpointerdown = (e) => { state.scrubbing = true; try { host.setPointerCapture(e.pointerId); } catch {} show(pick(e.clientX)); };
+  host.onpointermove = (e) => { if (state.scrubbing || e.pointerType === "mouse") { state.scrubbing = true; show(pick(e.clientX)); } };
+  host.onpointerup = host.onpointercancel = host.onpointerleave = end;
+}
+function drawLine(host, c) {
   const s = scaleOf(c), at = c.scannedAt, base = c.scanPrice * s;
   const pts = seriesOf(c, [at, c.scanPrice]);
-  const W = Math.max(280, Math.round(host.clientWidth)), HGT = 236, PX = 16, PY = 30;
+  const W = Math.max(280, Math.round(host.clientWidth)), { H: HGT, PX, PY } = CH;
   const g = scanLine(pts, { from: rangeFrom(c), at, base, w: W, h: HGT, padX: PX, padY: PY, stroke: 2, wash: 0.22 });
-  host.dataset.drawn = String(live(c)?.at ?? 0);
   if (!g) { host.innerHTML = `<p class="chart-none">Not enough prices yet for a chart.</p>`; return; }
   const post = g.vis;
   // The high and low it reached in view, wicks included (the line itself joins hourly closes); the high since the scan
@@ -540,45 +595,85 @@ function drawChart() {
   let hiP = hiR && hiR[2] * s >= lineHi[1] ? [tOf(hiR), hiR[2] * s] : lineHi;
   const loP = loR && loR[3] * s <= lineLo[1] ? [tOf(loR), loR[3] * s] : lineLo;
   if (at >= g.t0 && hiP[0] >= at && peakCap(c) > hiP[1]) hiP = [hiP[0], peakCap(c)];
-  const anchorOf = (px) => (px < 56 ? ["start", Math.max(px, 4)] : px > W - 56 ? ["end", Math.min(px, W - 4)] : ["middle", px]);
-  const label = (p, above) => { const [a, lx] = anchorOf(g.x(p[0])), ly = g.y(valueAt(post, p[0])); return { a, lx, ly: above ? ly - 11 : ly + 19, text: moneyShort(p[1]) }; };
+  const label = (p, above) => { const [a, lx] = anchorAt(g.x(p[0]), W), ly = g.y(valueAt(post, p[0])); return { a, lx, ly: above ? ly - 11 : ly + 19, text: moneyShort(p[1]) }; };
   const labels = [label(hiP, true), ...(Math.abs(g.y(valueAt(post, loP[0])) - g.y(valueAt(post, hiP[0]))) > 24 ? [label(loP, false)] : [])];
-  let ring = "";
-  if (at < g.t0) ring = `<text x="${PX}" y="${(g.yb > PY + 14 ? g.yb - 7 : g.yb + 16).toFixed(1)}" class="sl-note">Scan price, ${esc(moneyShort(base))}</text>`;
-  else {
-    const rx = g.x(at), ry = g.yb, clash = labels.some((l) => Math.abs(l.lx - rx) < 60 && Math.abs(l.ly - (ry - 12)) < 16);
-    const [a, lx] = anchorOf(rx);
-    ring = `<text x="${lx.toFixed(1)}" y="${(clash ? ry + 22 : ry - 12).toFixed(1)}" text-anchor="${a}" class="sl-note">Scanned</text><circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="4.5" class="sl-ring"/>`;
-  }
+  const crosses = (x0, x1, y0, y1) => {
+    for (let px = x0; px <= x1; px += 3) {
+      const t = g.t0 + ((px - PX) / (W - 2 * PX)) * (g.t1 - g.t0);
+      if (t < g.t0 || t > g.t1) continue;
+      const yy = g.y(valueAt(post, t));
+      if (yy >= y0 - 3 && yy <= y1 + 3) return true;
+    }
+    return false;
+  };
+  const ring = scanMark(g.x(at), g.yb, at >= g.t0, base, W, labels, crosses);
   const dots = callsOf(c.id).filter((k) => k.t >= g.t0 && k.t <= g.t1).map((k) => `<circle cx="${g.x(k.t).toFixed(1)}" cy="${g.y(valueAt(post, k.t)).toFixed(1)}" r="3.5" class="sl-call"/>`).join("");
   const ex = g.x(g.end[0]).toFixed(1), ey = g.y(g.end[1]).toFixed(1), tone = g.up ? "fill-up" : "fill-dn";
   host.innerHTML = `<svg viewBox="0 0 ${W} ${HGT}" width="${W}" height="${HGT}" aria-hidden="true">${g.svg}
     ${labels.map((l) => `<text x="${l.lx.toFixed(1)}" y="${l.ly.toFixed(1)}" text-anchor="${l.a}" class="sl-note">${esc(l.text)}</text>`).join("")}
     ${ring}${dots}
-    <circle cx="${ex}" cy="${ey}" r="4" class="${tone} sl-ping"/><circle cx="${ex}" cy="${ey}" r="4" class="${tone}"/>
-    <g class="cursor" visibility="hidden"><path d="M0 ${PY - 14}V${HGT - PY + 14}" class="cursor-line"/><circle r="5.5" class="cursor-dot"/></g></svg>`;
-  const svg = $("svg", host), cur = $(".cursor", svg), line = $(".cursor-line", cur), dot = $(".cursor-dot", cur);
-  let last = null;
-  const pick = (clientX) => {
-    const r = host.getBoundingClientRect(), px = ((clientX - r.left) / r.width) * W;
-    let best = post[0];
-    for (const p of post) if (Math.abs(g.x(p[0]) - px) < Math.abs(g.x(best[0]) - px)) best = p;
-    return best;
-  };
-  const show = (p) => {
-    if (p === last) return;
-    last = p;
-    const px = g.x(p[0]).toFixed(1);
-    line.setAttribute("transform", `translate(${px} 0)`);
-    dot.setAttribute("cx", px); dot.setAttribute("cy", g.y(p[1]).toFixed(1));
-    cur.setAttribute("visibility", "visible");
-    setQuote(c, p);
-    haptic.pick();
-  };
-  const end = () => { if (!state.scrubbing) return; state.scrubbing = false; last = null; cur.setAttribute("visibility", "hidden"); setQuote(c, null); };
-  host.onpointerdown = (e) => { state.scrubbing = true; try { host.setPointerCapture(e.pointerId); } catch {} show(pick(e.clientX)); };
-  host.onpointermove = (e) => { if (state.scrubbing || e.pointerType === "mouse") { state.scrubbing = true; show(pick(e.clientX)); } };
-  host.onpointerup = host.onpointercancel = host.onpointerleave = end;
+    <circle cx="${ex}" cy="${ey}" r="4" class="${tone} sl-ping"/><circle cx="${ex}" cy="${ey}" r="4" class="${tone}"/>${cursorSvg()}</svg>`;
+  scrubbing(host, W, c, post.map((p) => ({ px: g.x(p[0]), py: g.y(p[1]), p })));
+}
+/** The coin's candles in view, in market cap: hourly, or 4-hourly past a day and a half; the live price closes the newest. */
+function candlesOf(c, from) {
+  const s = scaleOf(c), now = Date.now();
+  let rows = (state.data.candles?.[c.id] ?? []).filter((r) => r[1] > 0 && r[2] > 0 && r[3] > 0 && r[4] > 0 && r[0] * 1000 + H > from)
+    .map((r) => [r[0] * 1000, r[1] * s, r[2] * s, r[3] * s, r[4] * s]);
+  let step = H;
+  if (rows.length && now - Math.max(from, rows[0][0]) > 36 * H) {
+    step = 4 * H;
+    const out = new Map();
+    for (const r of rows) {
+      const k = Math.floor(r[0] / step) * step, b = out.get(k);
+      if (!b) out.set(k, [k, r[1], r[2], r[3], r[4]]);
+      else { b[2] = Math.max(b[2], r[2]); b[3] = Math.min(b[3], r[3]); b[4] = r[4]; }
+    }
+    rows = [...out.values()];
+  }
+  const last = rows.at(-1), m = mcapOf(c);
+  if (last && m > 0) {
+    if (now - last[0] < step) { last[4] = m; last[2] = Math.max(last[2], m); last[3] = Math.min(last[3], m); }
+    else rows.push([Math.floor(now / step) * step, last[4], Math.max(last[4], m), Math.min(last[4], m), m]);
+  }
+  return { rows, step };
+}
+function drawCandles(host, c) {
+  const s = scaleOf(c), at = c.scannedAt, base = c.scanPrice * s, now = Date.now();
+  const { rows, step } = candlesOf(c, rangeFrom(c));
+  if (rows.length < 2 || !(base > 0)) { host.innerHTML = `<p class="chart-none">Not enough candles yet for a chart.</p>`; return; }
+  const W = Math.max(280, Math.round(host.clientWidth)), { H: HGT, PX, PY } = CH;
+  const t0 = rows[0][0], t1 = rows.at(-1)[0] + step;
+  const x = (t) => PX + ((t - t0) / (t1 - t0)) * (W - 2 * PX);
+  let lo = Math.min(base, ...rows.map((r) => r[3])), hi = Math.max(base, ...rows.map((r) => r[2]));
+  if (hi - lo < hi * 0.004) { hi *= 1.01; lo *= 0.99; }
+  const y = (v) => PY + ((hi - v) / (hi - lo)) * (HGT - 2 * PY);
+  const slot = ((W - 2 * PX) * step) / (t1 - t0), bw = Math.max(1.5, Math.min(9, slot * 0.64));
+  const parts = { pre: ["", ""], up: ["", ""], dn: ["", ""] };
+  const items = rows.map((r) => {
+    const cx = x(r[0] + step / 2), kind = r[0] + step <= at ? "pre" : r[4] >= r[1] ? "up" : "dn";
+    const top = y(Math.max(r[1], r[4])), h = Math.max(1, Math.abs(y(r[1]) - y(r[4])));
+    parts[kind][0] += `M${cx.toFixed(1)} ${y(r[2]).toFixed(1)}V${y(r[3]).toFixed(1)}`;
+    parts[kind][1] += `M${(cx - bw / 2).toFixed(1)} ${top.toFixed(1)}h${bw.toFixed(1)}v${h.toFixed(1)}h${(-bw).toFixed(1)}z`;
+    return { px: cx, py: y(r[4]), p: [Math.min(r[0] + step, now), r[4]], hl: [r[2], r[3]], r };
+  });
+  const hiR = rows.reduce((a, b) => (b[2] > a[2] ? b : a)), loR = rows.reduce((a, b) => (b[3] < a[3] ? b : a));
+  const label = (r, v, above) => { const [a, lx] = anchorAt(x(r[0] + step / 2), W); return { a, lx, ly: above ? y(v) - 9 : y(v) + 17, text: moneyShort(v) }; };
+  const labels = [label(hiR, hiR[2], true), ...(loR !== hiR ? [label(loR, loR[3], false)] : [])];
+  const hits = (x0, x1, y0, y1) => items.some((it) => it.px >= x0 - bw && it.px <= x1 + bw && y(it.r[2]) <= y1 + 2 && y(it.r[3]) >= y0 - 2);
+  const yb = y(base), ring = scanMark(x(at), yb, at >= t0, base, W, labels, hits);
+  const dots = callsOf(c.id).filter((k) => k.t >= t0 && k.t <= t1).map((k) => {
+    const r = rows.find((q) => k.t >= q[0] && k.t < q[0] + step) ?? rows.at(-1);
+    return `<circle cx="${x(r[0] + step / 2).toFixed(1)}" cy="${(y(r[2]) - 7).toFixed(1)}" r="3" class="sl-call"/>`;
+  }).join("");
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${HGT}" width="${W}" height="${HGT}" aria-hidden="true">
+    <path d="M${PX} ${yb.toFixed(1)}H${W - PX}" class="sl-base"/>
+    <path d="${parts.pre[0]}" class="cd-wick pre"/><path d="${parts.pre[1]}" class="cd-body pre"/>
+    <path d="${parts.up[0]}" class="cd-wick up"/><path d="${parts.up[1]}" class="cd-body up"/>
+    <path d="${parts.dn[0]}" class="cd-wick dn"/><path d="${parts.dn[1]}" class="cd-body dn"/>
+    ${labels.map((l) => `<text x="${l.lx.toFixed(1)}" y="${l.ly.toFixed(1)}" text-anchor="${l.a}" class="sl-note">${esc(l.text)}</text>`).join("")}
+    ${ring}${dots}${cursorSvg()}</svg>`;
+  scrubbing(host, W, c, items);
 }
 
 // ── Shell and render ──────────────────────────────────────────────────────
@@ -665,6 +760,7 @@ function onClick(e) {
   if (d.filter) { if (state.filter !== d.filter) { haptic.pick(); state.filter = d.filter; render({ quiet: true }); refreshLive(); } return; }
   if (d.more) { haptic.pick(); state.open[d.more] = !state.open[d.more]; render({ quiet: true }); refreshLive(); return; }
   if (d.kind) { if (state.kind !== d.kind) { haptic.pick(); state.kind = d.kind; render({ quiet: true }); refreshLive(); } return; }
+  if (d.ct) { if (state.ct !== d.ct) { haptic.pick(); state.ct = d.ct; store.set("chart", d.ct); for (const b of $$("[data-ct]")) b.setAttribute("aria-pressed", String(b.dataset.ct === d.ct)); drawChart(); } return; }
   if (d.tf) { if (state.tf !== d.tf) { haptic.pick(); state.tf = d.tf; for (const b of $$("[data-tf]")) b.setAttribute("aria-pressed", String(b.dataset.tf === d.tf)); drawChart(); } return; }
   if (d.dex) { const c = state.byId.get(d.dex); return openOut(c?.url && /^https:\/\/dexscreener\.com\//.test(c.url) ? c.url : `https://dexscreener.com/${encodeURIComponent(c.chain)}/${encodeURIComponent(c.id)}`); }
   if (d.x) return openOut(`https://x.com/${encodeURIComponent(d.x)}`);
