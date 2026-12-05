@@ -43,6 +43,20 @@ export function createMock(s) {
       }
       throw fail(404);
     },
+    /** The one write: a group switch, accepted only from the sample group's admin, applied a moment later as the bot would. */
+    async post(path, body) {
+      const u = new URL(path, "https://sample.invalid");
+      await abortable(250);
+      if (u.pathname !== "/api/settings") throw fail(404);
+      const g = s.groups.find((x) => String(x.id) === String(body?.group));
+      const d = s.data?.[String(body?.group)];
+      if (!g || !d) throw fail(404);
+      if (!g.admin) throw fail(403);
+      const row = d.settings?.find((x) => x.key === body.key);
+      if (!row || typeof body.on !== "boolean") throw fail(400);
+      setTimeout(() => { row.on = body.on; if (body.key === "quiet") d.quiet = body.on; d.settingsLog.push({ at: s.now, key: body.key, on: body.on, by: "Sample", byId: 1, via: "app" }); }, 600);
+      return { queued: true };
+    },
     /** Live quotes: each round moves prices by a fixed rule (so refreshes visibly tick), or fails as the scenario says. */
     async quotes(ids) {
       liveRounds += 1;

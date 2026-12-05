@@ -1,7 +1,7 @@
 // Trackback Mini App. Live data from the bot's app server (?api=…, behind Telegram's sign-in); prices for what's on
 // screen from DexScreener in the phone. Sample mode (?fixture=<name>) plays a synthetic scenario instead and reaches
 // nothing live. Logic that can be tested without a page lives in lib.js.
-import * as L from "./lib.js?v=9";
+import * as L from "./lib.js?v=10";
 
 const { H, esc, money, moneyShort, priceText, moveText, pct, ago, ageShort, clockText, cap1, groupName, chainName, shortContract, shortLabel } = L;
 const tg = window.Telegram?.WebApp ?? null;
@@ -41,13 +41,21 @@ const state = {
   live: {}, liveOk: true, liveLastOk: 0, liveEver: false, liveDelay: 20_000,
   logos: SAMPLE ? {} : store.get("logos", {}), paid: SAMPLE ? {} : store.get("paid", {}),
   q: "", recent: store.get("recent", []),
-  scrubbing: false, switching: false, booted: false, modals: [], thread: null, chain: "all", coinTab: "overview",
+  scrubbing: false, switching: false, booted: false, modals: [], thread: null, chain: "all", coinTab: "overview", setPending: {},
 };
 const loader = L.createGroupLoader((id, signal) => api(`/api/group?id=${encodeURIComponent(id)}`, signal));
 
 async function api(path, signal) {
   if (mock) return mock.api(path, signal);
   const r = await fetch(`${API}${path}`, { headers: { "x-telegram-init-data": tg?.initData ?? "" }, cache: "no-store", signal });
+  if (!r.ok) throw Object.assign(new Error(`api ${r.status}`), { status: r.status });
+  return r.json();
+}
+
+/** The one kind of write: a group switch. The server checks the sign-in and asks Telegram that the person is an admin. */
+async function apiPost(path, body) {
+  if (mock) return mock.post(path, body);
+  const r = await fetch(`${API}${path}`, { method: "POST", headers: { "x-telegram-init-data": tg?.initData ?? "", "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
   if (!r.ok) throw Object.assign(new Error(`api ${r.status}`), { status: r.status });
   return r.json();
 }
@@ -93,6 +101,7 @@ const ICON = {
   out: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   line: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-6 4 3.5 5-7 4 4"/></svg>',
   candles: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v4M8 17v4M16 5v5M16 18v2"/><rect x="5.5" y="7" width="5" height="10" rx="1.2"/><rect x="13.5" y="10" width="5" height="8" rx="1.2"/></svg>',
+  gear: '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
   open: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
 };
 /** The one mark for what a check established; the same six everywhere. */
@@ -448,6 +457,66 @@ function viewCoin(id) {
   <div class="ctabs" role="tablist" aria-label="Research">${CTABS.map(([k, l]) => `<button role="tab" id="ct-${k}" aria-selected="${k === tab}" aria-controls="cpanel" tabindex="${k === tab ? 0 : -1}" data-ctab="${k}">${l}</button>`).join("")}</div>
   <div class="cpanel" id="cpanel" role="tabpanel" aria-labelledby="ct-${tab}" data-checks="${esc(c.id)}" data-panel="${tab}">${panelHtml(c, tab)}</div>`;
 }
+// ── Settings: what Trackback posts in the group on its own ─────────────────
+// The same switches as the group's /settings. Admins change them here; everyone else sees them. Each shows who last
+// changed it and where, so a change is visible to the group without a message in the chat.
+const isAdminHere = () => Boolean(state.groups.find((g) => String(g.id) === String(state.groupId))?.admin);
+const plainLabel = (l) => String(l).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+function settingsRows() {
+  const d = state.data, admin = isAdminHere(), n = now();
+  const valueOf = (s) => state.setPending[s.key]?.on ?? s.on;
+  const quiet = d.settings.find((s) => s.key === "quiet"), quietOn = quiet ? valueOf(quiet) : false;
+  const last = new Map((d.settingsLog ?? []).map((e) => [e.key, e]));
+  const banner = quietOn ? `<p class="set-banner">Quiet mode is on: Trackback posts nothing in the group unless asked. Coins scanned there are still tracked, and commands still answered.</p>` : "";
+  return banner + `<div class="set-list">${d.settings.map((s) => {
+    const want = state.setPending[s.key], on = valueOf(s), log = last.get(s.key), paused = s.key !== "quiet" && quietOn;
+    const who = want ? "Saving…" : log ? `${log.on ? "Turned on" : "Turned off"} by ${log.by ?? "an admin"}, ${ago(log.at, n)}, ${log.via === "app" ? "in the app" : "in the chat"}` : "";
+    return `<div class="set-row${paused ? " paused" : ""}" data-set-row="${esc(s.key)}"><div class="set-main"><p class="set-label" id="sl-${esc(s.key)}">${esc(plainLabel(s.label))}</p><p class="set-about">${esc(cap1(s.about))}</p>${paused ? `<p class="set-note">Paused while quiet mode is on</p>` : ""}<p class="set-log" data-set-log>${esc(who)}</p></div>${admin ? `<button class="switch" role="switch" aria-checked="${on}" aria-labelledby="sl-${esc(s.key)}" data-set="${esc(s.key)}"${want ? ' aria-busy="true"' : ""}><i aria-hidden="true"></i></button>` : `<span class="set-state${on ? " on" : ""}">${on ? "On" : "Off"}</span>`}</div>`;
+  }).join("")}</div>`;
+}
+function viewSettings() {
+  const d = state.data, admin = isAdminHere();
+  if (!Array.isArray(d.settings) || !d.settings.length) return `${headHtml("Settings", "")}<section class="empty-state"><p>This group's settings show here once the bot is updated. Until then, use /settings in the group.</p></section>`;
+  return `${headHtml("Settings", admin ? `You're an admin of ${esc(name())}. Changes apply to everyone in it, and everyone can see who made them.` : `Only ${esc(name())}'s admins can change these. This is what Trackback posts there.`)}
+  <section class="block">${eyebrow("What Trackback posts on its own")}<h2 class="block-title">${admin ? "Switch alerts on or off" : "On in this group"}</h2><div data-settings>${settingsRows()}</div><p class="rule">Anything the group asks for by name (/arm, /monitor, /sniff) and replies to commands are never switched off here. These are the same switches as the group's /settings.</p></section>`;
+}
+/** Shows the latest, keeps keyboard focus where it was, and settles a save once the bot's data shows it. */
+function paintSettings() {
+  const host = $("[data-settings]"); if (!host || !state.data?.settings) return;
+  for (const [k, p] of Object.entries(state.setPending)) {
+    const s = state.data.settings.find((x) => x.key === k);
+    if (s && s.on === p.on) { delete state.setPending[k]; note(`${plainLabel(s.label)}: ${p.on ? "on" : "off"}. Saved for everyone in ${name()}.`); }
+  }
+  const focused = document.activeElement?.dataset?.set;
+  host.innerHTML = settingsRows();
+  if (focused) host.querySelector(`[data-set="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+async function flipSetting(key) {
+  const s = state.data?.settings?.find((x) => x.key === key);
+  if (!s || !isAdminHere()) return;
+  const next = !(state.setPending[key]?.on ?? s.on), gid = state.groupId;
+  haptic.pick();
+  state.setPending[key] = { on: next, at: performance.now() };
+  paintSettings();
+  try {
+    await apiPost("/api/settings", { group: gid, key, on: next });
+    // The bot applies it within seconds; fetch the group again to show it, and stop saying "Saving" either way.
+    setTimeout(() => { if (String(state.groupId) === String(gid)) refreshGroup(); }, 1500);
+    setTimeout(() => { if (state.setPending[key]?.on === next) { delete state.setPending[key]; paintSettings(); note("Sent. It shows here within a minute.", false); } }, 15_000);
+  } catch (err) {
+    delete state.setPending[key]; paintSettings();
+    note(err.status === 403 ? "Only this group's admins can change settings." : err.status === 401 ? "Telegram's sign-in expired. Close and reopen the app." : "Couldn't save that. Try again in a moment.", true);
+  }
+}
+function openSettings() {
+  haptic.tap();
+  if (state.tab !== "coin" && state.tab !== "settings") { state.scroll[state.tab] = scrollY; state.from = { tab: state.tab, label: TAB_LABEL[state.tab], settings: true }; }
+  state.tab = "settings";
+  scrollTo(0, 0);
+  render({ transition: "push" });
+  $("#view")?.focus({ preventScroll: true });
+}
+
 function pickCoinTab(k) {
   const host = $("[data-checks]"); const c = coinOf(state.coinId);
   if (!host || !c || state.coinTab === k) return;
@@ -607,7 +676,7 @@ function flash(el, up) { el.classList.remove("flash-up", "flash-down"); void el.
 function shell() {
   document.getElementById("app").innerHTML = `
   <div class="app-root" id="root">
-    <header class="nav" id="nav"><div class="nav-in"><div id="nav-left"></div><div class="nav-title" id="nav-title" aria-hidden="true"></div><button class="icon-btn press" id="search-btn" aria-label="Search coins">${ICON.search}</button></div>${SAMPLE ? `<div class="sample-band" role="note">Sample data. Not a real group, not real prices.</div>` : ""}</header>
+    <header class="nav" id="nav"><div class="nav-in"><div id="nav-left"></div><div class="nav-title" id="nav-title" aria-hidden="true"></div><span class="nav-actions"><button class="icon-btn press" id="settings-btn" aria-label="Group settings" hidden>${ICON.gear}</button><button class="icon-btn press" id="search-btn" aria-label="Search coins">${ICON.search}</button></span></div>${SAMPLE ? `<div class="sample-band" role="note">Sample data. Not a real group, not real prices.</div>` : ""}</header>
     <main id="view" tabindex="-1"></main>
     <nav class="tabs" id="tabs" aria-label="Sections">${[["today", "Today"], ["coins", "Coins"], ["alerts", "Alerts"], ["record", "Record"]].map(([k, l]) => `<button class="tab" data-tab="${k}">${ICON[k]}<span>${l}</span></button>`).join("")}</nav>
     <div class="dock" id="dock" aria-hidden="true"></div>
@@ -622,7 +691,7 @@ function shell() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshGroup(); refreshLive(); } });
 }
 function navLeft() {
-  if (state.tab === "coin") return inTg && can("6.1") ? "" : `<button class="back-btn press" id="back" aria-label="Back">${ICON.back}<span>${esc(state.from?.label ?? "Back")}</span></button>`;
+  if (state.tab === "coin" || state.tab === "settings") return inTg && can("6.1") ? "" : `<button class="back-btn press" id="back" aria-label="Back">${ICON.back}<span>${esc(state.from?.label ?? "Back")}</span></button>`;
   const g = state.groups.find((x) => String(x.id) === String(state.groupId));
   const many = state.groups.length > 1;
   return `<button class="group-btn${many ? " press" : ""}" id="group-btn" ${many ? 'aria-haspopup="dialog"' : 'aria-disabled="true"'} aria-label="${esc(titleOf(g))}${many ? ". Switch group" : ""}"><img src="${esc(photoOf(g))}" alt=""><span>${esc(titleOf(g))}</span>${many ? ICON.chevron : ""}</button>`;
@@ -632,14 +701,15 @@ const VIEWS = { today: viewToday, coins: viewCoins, alerts: viewAlerts, record: 
 function render({ quiet = false, transition = null } = {}) {
   if (!state.data) return;
   const view = $("#view"), y = scrollY;
-  const html = state.tab === "coin" ? viewCoin(state.coinId) : (VIEWS[state.tab] ?? viewToday)();
+  const html = state.tab === "coin" ? viewCoin(state.coinId) : state.tab === "settings" ? viewSettings() : (VIEWS[state.tab] ?? viewToday)();
   view.innerHTML = `<div class="${quiet ? "" : transition === "push" ? "push" : "enter"}">${html}</div>`;
   if (quiet) scrollTo(0, y);
   $("#nav-left").innerHTML = navLeft();
   const coin = state.tab === "coin" ? coinOf(state.coinId) : null;
-  $("#nav-title").textContent = coin ? `$${coin.symbol}` : { today: "Today", coins: "Coins", alerts: "Alerts", record: "Track record" }[state.tab] ?? "";
-  for (const t of $$(".tab")) t.setAttribute("aria-current", t.dataset.tab === (state.tab === "coin" ? state.from?.tab : state.tab) ? "page" : "false");
-  $("#tabs").classList.toggle("hidden", Boolean(coin));
+  $("#nav-title").textContent = coin ? `$${coin.symbol}` : { today: "Today", coins: "Coins", alerts: "Alerts", record: "Track record", settings: "Settings" }[state.tab] ?? "";
+  $("#settings-btn").hidden = state.tab === "coin" || state.tab === "settings" || !Array.isArray(state.data?.settings);
+  for (const t of $$(".tab")) t.setAttribute("aria-current", t.dataset.tab === (state.tab === "coin" || state.tab === "settings" ? state.from?.tab : state.tab) ? "page" : "false");
+  $("#tabs").classList.toggle("hidden", Boolean(coin) || state.tab === "settings");
   const dock = $("#dock");
   if (coin) dock.innerHTML = `<button class="btn btn-primary press" data-dex="${esc(coin.id)}">${ICON.out}<span>Open on DexScreener</span></button><button class="btn btn-plain btn-icon press" data-copy="${esc(coin.id)}" aria-label="Copy contract"><span class="swap">${ICON.copy}${ICON.done}</span></button>`;
   dock.classList.toggle("on", Boolean(coin)); dock.setAttribute("aria-hidden", String(!coin));
@@ -664,6 +734,7 @@ function patch() {
   for (const el of $$("[data-fresh]")) { const c = coinOf(el.dataset.fresh); if (!c) continue; const f = freshOf(c); el.className = `fresh-tag f-${f.state}`; el.lastChild.textContent = f.label; }
   for (const el of $$("[data-pending-slot]")) { const k = el.dataset.pendingSlot; const html = pendingPill(k); if (el.outerHTML !== html) el.outerHTML = html; }
   if (state.tab === "today") drawThread();
+  if (state.tab === "settings") paintSettings();
   const coin = state.tab === "coin" ? coinOf(state.coinId) : null;
   if (coin) {
     if (!state.scrubbing) setQuote(coin, null);
@@ -696,7 +767,7 @@ function setData(data) {
   state.byId = new Map((data.coins ?? []).map((c) => [c.id, c]));
   if (state.kept.size > 400) state.kept = new Map([...state.kept].slice(-200));
 }
-function resetForGroup() { state.chain = "all"; state.thread = null; state.order = {}; state.pending = {}; state.kept = new Map(); state.filter = "all"; state.kind = "all"; state.todayAll = false; state.coinsShown = 40; state.scroll = {}; }
+function resetForGroup() { state.setPending = {}; if (state.tab === "settings") state.tab = state.from?.tab ?? "today"; state.chain = "all"; state.thread = null; state.order = {}; state.pending = {}; state.kept = new Map(); state.filter = "all"; state.kind = "all"; state.todayAll = false; state.coinsShown = 40; state.scroll = {}; }
 async function switchGroup(id) {
   if (String(id) === String(state.groupId) && state.data && !state.switching) return;
   const prev = state.groupId, prevData = state.data;
@@ -824,17 +895,18 @@ function openCoin(id, { call = null, fromSearch = false } = {}) {
 }
 function goBack() {
   if (state.modals.length) return closeModal();
-  if (state.tab !== "coin") return;
+  if (state.tab !== "coin" && state.tab !== "settings") return;
   const from = state.from ?? { tab: "today" };
   state.tab = from.tab; state.coinId = null; state.focusCall = null; state.scrubbing = false;
   render({ quiet: true });
   scrollTo(0, state.scroll[from.tab] ?? 0);
   if (from.search) openSearch({ resume: true });
+  else if (from.settings) $("#settings-btn")?.focus({ preventScroll: true });
   else $(`[data-open="${CSS.escape(from.opener ?? "")}"]`)?.focus({ preventScroll: true });
 }
 function syncBack() {
   if (!(inTg && can("6.1"))) return;
-  safely(() => (state.tab === "coin" || state.modals.length ? tg.BackButton.show() : tg.BackButton.hide()));
+  safely(() => (state.tab === "coin" || state.tab === "settings" || state.modals.length ? tg.BackButton.show() : tg.BackButton.hide()));
 }
 
 // ── Modals: focus in, background still, Escape and Telegram's Back close ──
@@ -1020,6 +1092,8 @@ function onClick(e) {
   if (d.copy) return copyText(d.copy, t);
   if (t.id === "back") return goBack();
   if (t.id === "search-btn") return openSearch();
+  if (t.id === "settings-btn") return openSettings();
+  if (d.set) return flipSetting(d.set);
   if (t.id === "group-btn" && state.groups.length > 1) return openGroups();
 }
 
@@ -1083,6 +1157,7 @@ function showProblem(status) {
   $("#view").innerHTML = `<div class="empty-state problem"><img src="logo.jpg" alt="" class="problem-logo"><h1 class="small-h">${esc(copy[0])}</h1><p>${esc(copy[1])}</p>${["tg", "none", "api", 401, "fixture"].includes(status) ? "" : `<button class="btn btn-quiet press" id="retry">Try again</button>`}</div>`;
   $("#tabs").classList.add("hidden");
   $("#search-btn").hidden = true;
+  $("#settings-btn").hidden = true;
   $("#nav-left").innerHTML = "";
   $("#retry")?.addEventListener("click", () => location.reload());
 }
@@ -1123,7 +1198,7 @@ async function boot() {
   const splash = showSplash(), started = performance.now();
   try {
     if (SAMPLE) {
-      const { loadScenario, createMock } = await import("./mock.js?v=9");
+      const { loadScenario, createMock } = await import("./mock.js?v=10");
       mock = createMock(await loadScenario(SAMPLE));
       clock = L.makeClock(mock.now);
     } else {
