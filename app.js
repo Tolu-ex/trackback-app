@@ -90,7 +90,9 @@ const ICON = {
   search: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
   today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8.5 2.5v4M15.5 2.5v4"/></svg>',
-  coins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v4c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 10v4c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6v-4M5 14v4c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6v-4" fill="none"/></svg>',
+  // Three flat coins in a pyramid (the owner, 5 Dec: "a triangle stack instead of a long stack up"): two on the table, one
+  // resting across them; a mask hides the lower coins' inner backs behind the top one, so the outline stays a line icon.
+  coins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="tb-coins-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M8 7.7a4 1.8 0 0 1 8 0v3.4a4 1.8 0 0 1-8 0z" fill="#000" stroke="#000" stroke-width="3.3"/></mask></defs><g mask="url(#tb-coins-cut)"><ellipse cx="6.65" cy="12.9" rx="4" ry="1.8"/><path d="M2.65 12.9v3.4a4 1.8 0 0 0 8 0v-3.4"/><ellipse cx="17.35" cy="12.9" rx="4" ry="1.8"/><path d="M13.35 12.9v3.4a4 1.8 0 0 0 8 0v-3.4"/></g><ellipse cx="12" cy="7.7" rx="4" ry="1.8"/><path d="M8 7.7v3.4a4 1.8 0 0 0 8 0V7.7"/></svg>',
   alerts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9"/><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0"/></svg>',
   record: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>',
   copy: '<svg class="i-a" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
@@ -1102,14 +1104,57 @@ function skeleton() {
   const row = `<div class="row static"><span class="skel" style="width:40px;height:40px;border-radius:50%;flex:none"></span><span class="row-main"><span class="skel" style="width:42%;height:15px"></span><span class="skel" style="width:64%;height:11px;margin-top:8px"></span></span><span class="skel" style="width:56px;height:22px;flex:none"></span><span class="skel" style="width:48px;height:15px;flex:none"></span></div>`;
   return `<div class="head" aria-busy="true"><span class="skel" style="width:120px;height:34px"></span><span class="skel" style="width:62%;height:13px;margin-top:12px"></span></div><div class="list" style="margin-top:28px">${row.repeat(7)}</div>`;
 }
+// ── The launch scene (5 Dec). The owner wanted a game-style loading screen: Trackback's cymbal monkey in a jungle
+// treehouse, watching a wall of charts. The painting is the owner's (made with ChatGPT; the later, calmer background with
+// the first version's monkey put back), graded toward the app's greens. Over it, light motion drawn in the picture's own
+// coordinates (992 × 1585), so it stays on the sun, the screens, the lanterns and the cymbals however a phone crops it.
+const ART_W = 992, ART_H = 1585;
+function sceneHtml() {
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const f1 = (n) => n.toFixed(1);
+  // Fireflies in the foliage on the left, along the railing, in the leaves on the right and under the roof.
+  const spots = [[40, 330, 900, 1250, 6], [200, 480, 860, 1040, 4], [760, 960, 990, 1240, 4], [430, 640, 560, 700, 2]];
+  const flies = spots.flatMap(([x0, x1, y0, y1, n]) => Array.from({ length: n }, () => {
+    const x = Math.round(x0 + rnd() * (x1 - x0)), y = Math.round(y0 + rnd() * (y1 - y0));
+    return `<g class="fly" style="animation-duration:${f1(6 + rnd() * 5)}s;animation-delay:-${f1(rnd() * 8)}s"><circle cx="${x}" cy="${y}" r="11" fill="url(#sp-fly)"/><circle cx="${x}" cy="${y}" r="${f1(2 + rnd() * 1.4)}" fill="#f6ffd0"/></g>`;
+  })).join("");
+  // A glint on each cymbal's rim, about a second in, then every few seconds.
+  const glint = (x, y, d) => `<g class="glint" style="transform-origin:${x}px ${y}px;animation-delay:${d}s"><path d="M${x} ${y - 18}L${x + 3} ${y - 3}L${x + 18} ${y}L${x + 3} ${y + 3}L${x} ${y + 18}L${x - 3} ${y + 3}L${x - 18} ${y}L${x - 3} ${y - 3}Z" fill="#fff6d6"/></g>`;
+  const ray = (cls, x1, y1, x2, y2) => `<path class="ray ${cls}" d="M95 290L${x1} ${y1}L${x2} ${y2}Z" fill="url(#sp-ray)"/>`;
+  return `<div class="art" aria-hidden="true"><div class="art-in"><img src="splash.jpg?v=1" alt="" decoding="async"><svg viewBox="0 0 ${ART_W} ${ART_H}" preserveAspectRatio="none">
+<defs>
+<radialGradient id="sp-green"><stop offset="0" stop-color="#9dff9a" stop-opacity="0.3"/><stop offset="1" stop-color="#9dff9a" stop-opacity="0"/></radialGradient>
+<radialGradient id="sp-amber"><stop offset="0" stop-color="#ffcf7a" stop-opacity="0.7"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>
+<radialGradient id="sp-mist"><stop offset="0" stop-color="#fff1d0" stop-opacity="0.3"/><stop offset="1" stop-color="#fff1d0" stop-opacity="0"/></radialGradient>
+<radialGradient id="sp-fly"><stop offset="0" stop-color="#f4ffc2" stop-opacity="0.75"/><stop offset="1" stop-color="#f4ffc2" stop-opacity="0"/></radialGradient>
+<linearGradient id="sp-ray" x1="0" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#ffe2a0" stop-opacity="0.45"/><stop offset="1" stop-color="#ffe2a0" stop-opacity="0"/></linearGradient>
+</defs>
+${ray("r1", 340, 640, 260, 700)}${ray("r2", 430, 590, 380, 650)}${ray("r3", 200, 710, 130, 720)}
+<ellipse class="mist m1" cx="200" cy="820" rx="300" ry="70" fill="url(#sp-mist)"/><ellipse class="mist m2" cx="430" cy="950" rx="340" ry="80" fill="url(#sp-mist)"/>
+<ellipse class="glow screens" cx="715" cy="712" rx="215" ry="70" fill="url(#sp-green)"/>
+<circle class="glow lamp" cx="845" cy="605" r="70" fill="url(#sp-amber)"/><circle class="glow lamp small" cx="506" cy="838" r="34" fill="url(#sp-amber)"/>
+${flies}${glint(598, 852, -1.7)}${glint(806, 852, -1.5)}
+</svg></div><div class="grain"></div></div>`;
+}
+// Telegram's bars match the picture's own edges while it is up (its top: canopy; its bottom: the dark deck).
+const SCENE_TOP = "#282618", SCENE_BOTTOM = "#121713";
 function showSplash() {
   const el = document.createElement("div");
-  el.className = "splash";
-  el.innerHTML = `<img src="logo.jpg" alt=""><div class="word">Trackback</div><div class="status" role="status"><div class="loader" aria-hidden="true"><i></i></div>Loading your groups</div>`;
+  el.className = "splash scene";
+  el.innerHTML = `${sceneHtml()}<div class="foot"><div class="word">Trackback</div><div class="status" role="status"><div class="loader" aria-hidden="true"><i></i></div>Loading your groups</div></div>`;
   document.body.append(el);
+  // The painting fades in once it has loaded (never half-drawn); if it can't load, the title and the bar carry on alone.
+  const art = el.querySelector(".art"), img = art.querySelector("img");
+  const ready = () => art.classList.add("ready");
+  if (img.complete && img.naturalWidth) ready(); else img.addEventListener("load", ready, { once: true });
+  img.addEventListener("error", () => art.remove(), { once: true });
+  $('meta[name="theme-color"]')?.setAttribute("content", SCENE_TOP);
+  if (inTg && can("6.9")) { safely(() => tg.setHeaderColor(SCENE_TOP)); safely(() => tg.setBackgroundColor(SCENE_BOTTOM)); }
+  if (inTg && can("7.10")) safely(() => tg.setBottomBarColor(SCENE_BOTTOM));
   return el;
 }
-function hideSplash(el) { el.classList.add("out"); setTimeout(() => el.remove(), 380); }
+function hideSplash(el) { el.classList.add("out"); applyScheme(); setTimeout(() => el.remove(), 380); }
 async function onboarded() {
   if (SAMPLE) return !qs.has("onboarding");
   if (store.get("onboarded", false)) return true;
@@ -1222,7 +1267,8 @@ async function boot() {
       if (r.stale) return;
       setData(r.data);
     }
-    await new Promise((res) => setTimeout(res, Math.max(0, 600 - (performance.now() - started))));
+    if (SAMPLE && qs.get("splash") === "hold") return; // sample mode only: keep the scene up, for screenshots
+    await new Promise((res) => setTimeout(res, Math.max(0, 1200 - (performance.now() - started)))); // long enough to see the scene
     state.booted = true;
     render();
     hideSplash(splash);
