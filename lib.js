@@ -158,6 +158,23 @@ export function peakSince({ candles = [], at, scale = 1, peakPrice = 0, quotePri
   return Math.max(peakPrice || 0, wick, quotePrice || 0) * scale;
 }
 
+/** How the coin did after the group scanned it, from the recorded hourly candles: the close and the highest high at
+ *  each horizon, as multiples of the scan price. A horizon that hasn't come yet is `pending`; one the recorded history
+ *  doesn't cover is `missing`. Nothing is guessed. */
+export function afterScan({ candles = [], at, price, asOf, horizons = [1, 6, 24, 72] }) {
+  if (!(price > 0) || !at) return [];
+  const rows = candles.filter(validCandle).map((r) => ({ t: toMs(r[0]), h: r[2], c: r[4] })).sort((a, b) => a.t - b.t);
+  return horizons.map((hours) => {
+    const end = at + hours * H;
+    if (asOf != null && end > asOf) return { hours, pending: true };
+    const span = rows.filter((r) => r.t + H > at && r.t < end);
+    const reachesScan = rows.some((r) => r.t <= at && r.t + H > at) || (span.length && span[0].t - at < H);
+    const last = span.at(-1);
+    if (!span.length || !reachesScan || end - (last.t + H) > H) return { hours, missing: true };
+    return { hours, close: last.c / price, peak: Math.max(...span.map((r) => r.h)) / price, at: Math.min(last.t + H, end) };
+  });
+}
+
 // ── What each check established ───────────────────────────────────────────
 // One vocabulary everywhere: found (a fact, neutral), clear (the check ran and flagged nothing), flag (it flagged
 // something), none (checked, nothing there), unchecked (never ran), failed (ran and broke). A dev lead or a paid profile

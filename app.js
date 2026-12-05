@@ -1,7 +1,7 @@
 // Trackback Mini App. Live data from the bot's app server (?api=…, behind Telegram's sign-in); prices for what's on
 // screen from DexScreener in the phone. Sample mode (?fixture=<name>) plays a synthetic scenario instead and reaches
 // nothing live. Logic that can be tested without a page lives in lib.js.
-import * as L from "./lib.js?v=8";
+import * as L from "./lib.js?v=9";
 
 const { H, esc, money, moneyShort, priceText, moveText, pct, ago, ageShort, clockText, cap1, groupName, chainName, shortContract, shortLabel } = L;
 const tg = window.Telegram?.WebApp ?? null;
@@ -41,7 +41,7 @@ const state = {
   live: {}, liveOk: true, liveLastOk: 0, liveEver: false, liveDelay: 20_000,
   logos: SAMPLE ? {} : store.get("logos", {}), paid: SAMPLE ? {} : store.get("paid", {}),
   q: "", recent: store.get("recent", []),
-  scrubbing: false, switching: false, booted: false, modals: [],
+  scrubbing: false, switching: false, booted: false, modals: [], thread: null, chain: "all", coinTab: "overview",
 };
 const loader = L.createGroupLoader((id, signal) => api(`/api/group?id=${encodeURIComponent(id)}`, signal));
 
@@ -233,19 +233,28 @@ function todayIds(f, sections) {
   if (f === "all") return [...today].sort((a, b) => (sinceOf(b) || 0) - (sinceOf(a) || 0)).map((c) => c.id);
   return (sections[f] ?? []).filter((id) => coinOf(id));
 }
+// The long view: the website's design language (the owner, 5 Dec: "use this to redesign the telegram app"). Small mono
+// labels name each block; one dark panel picks up the thread of a coin worth another look; the evidence comes in
+// panels that say what was found, what was checked, and what isn't known.
+const eyebrow = (t) => `<p class="eyebrow">${esc(t)}</p>`;
+function freshLine() { const f = appFreshness(); return `<p class="fresh f-${f.state}" data-fresh-app><i aria-hidden="true"></i><span>${esc(f.text)}</span></p>`; }
+function headHtml(title, sub, { fresh = false } = {}) {
+  return `<header class="head">${eyebrow(`${name()} / ${title}`.toUpperCase())}<h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}${fresh ? freshLine() : ""}</header>`;
+}
+
+// ── Today ─────────────────────────────────────────────────────────────────
 function viewToday() {
   const d = state.data, today = d.today.map(coinOf).filter(Boolean), sections = liveSections(), all = d.coins.length;
-  const fresh = appFreshness();
-  const head = `<header class="head"><h1>Today</h1><p class="sub"><span data-today-count>${today.length} scanned in the last 24 hours</span></p><p class="fresh f-${fresh.state}" data-fresh-app><i aria-hidden="true"></i><span>${esc(fresh.text)}</span></p></header>`;
+  const head = headHtml("Today", `<span data-today-count>${today.length} scanned in the last 24 hours</span>`, { fresh: true });
+  const look = L.attention({ coins: d.coins, todayIds: d.today, calls: d.calls ?? [], now: now(), priceOf });
+  const lookIds = listOrder("look", look.map((a) => a.id)).filter((id) => coinOf(id));
+  const why = new Map(look.map((a) => [a.id, a]));
+  const thread = lookIds.length ? threadHtml(lookIds, why) : "";
   if (!today.length) {
-    return `${head}<section class="empty-state"><p class="brand-line">The chat moves on. Trackback keeps watching.</p><p>Nothing scanned in ${esc(name())} in the last 24 hours. Paste a contract in the group and Trackback starts watching it.</p>${all ? `<button class="btn btn-quiet press" data-tab="coins">Browse ${all} older scan${all === 1 ? "" : "s"}</button>` : ""}</section>`;
+    return `${head}${thread}<section class="empty-state"><p class="brand-line">The chat moves on. Trackback keeps watching.</p><p>Nothing scanned in ${esc(name())} in the last 24 hours. Paste a contract in the group and Trackback starts watching it.</p>${all ? `<button class="btn btn-quiet press" data-tab="coins">Browse ${all} older scan${all === 1 ? "" : "s"}</button>` : ""}</section>`;
   }
   const priced = today.filter((c) => sinceOf(c) > 0), up = priced.filter((c) => sinceOf(c) >= 1).length, down = priced.length - up;
   const day = priced.length >= 2 ? `<div class="day" role="img" aria-label="${up} of today's coins above their scan price, ${down} below"><div class="day-bar">${up ? `<i class="g" style="flex:${up}"></i>` : ""}${down ? `<i class="r" style="flex:${down}"></i>` : ""}</div><div class="day-legend"><span><b class="up">${up} above</b> their scan price</span><span><b class="down">${down} below</b></span></div></div>` : "";
-  const look = L.attention({ coins: d.coins, todayIds: d.today, calls: d.calls ?? [], now: now(), priceOf });
-  const lookIds = listOrder("look", look.map((a) => a.id));
-  const why = new Map(look.map((a) => [a.id, a]));
-  const lookHtml = lookIds.length ? `<section class="block" aria-labelledby="h-look"><h2 class="block-title" id="h-look">Worth a look</h2>${pendingPill("look")}<div class="list">${lookIds.map((id) => { const c = coinOf(id), a = why.get(id); return c ? coinRow(c, `<span class="why why-${esc(a?.kind ?? "")}">${esc(a?.reason ?? "")}</span>`, { when: a?.kind === "rediscovered" ? "Found again" : null, spark: false }) : ""; }).join("")}</div></section>` : "";
   const counts = Object.fromEntries(d.sectionsInfo.map((s) => [s.id, (sections[s.id] ?? []).length]));
   const order = ["all", ...d.sectionsInfo.map((s) => s.id).sort((a, b) => Number(!counts[a]) - Number(!counts[b]))];
   const f = order.includes(state.filter) ? state.filter : "all";
@@ -254,14 +263,52 @@ function viewToday() {
   const rows = (state.todayAll ? ids : ids.slice(0, SHOW)).map((id) => coinRow(coinOf(id), sectionFact(f, coinOf(id)))).join("");
   const more = ids.length > SHOW ? `<button class="more press" data-more-today aria-expanded="${state.todayAll}">${state.todayAll ? "Show fewer" : `Show all ${ids.length}`}</button>` : "";
   const none = ids.length ? "" : `<p class="none">${esc(EMPTY[f] ?? "")}</p>`;
-  const older = all > today.length ? `<button class="browse press" data-tab="coins"><span><b>Older scans</b><span>${all - today.length} more coin${all - today.length === 1 ? "" : "s"} Trackback is still watching</span></span>${ICON.open}</button>` : "";
-  return `${head}${day}${lookHtml}<section class="block" aria-labelledby="h-today"><h2 class="block-title" id="h-today">Scanned today</h2><div class="chips" role="group" aria-label="Show">${chips}</div>${f === "all" ? "" : `<p class="rule">${esc(RULE[f] ?? "")}</p>`}${pendingPill(key)}<div class="list">${rows}</div>${more}${none}</section>${older}`;
+  const older = all > today.length ? `<button class="browse press" data-tab="coins"><span>${eyebrow("The whole picture")}<b>Every scan has a longer story</b><span>${all - today.length} older coin${all - today.length === 1 ? "" : "s"} Trackback is still watching</span></span>${ICON.open}</button>` : "";
+  return `${head}${thread}${day}<section class="block" aria-labelledby="h-today">${eyebrow("Scanned today")}<h2 class="block-title" id="h-today">The last 24 hours</h2><div class="chips" role="group" aria-label="Show">${chips}</div>${f === "all" ? "" : `<p class="rule">${esc(RULE[f] ?? "")}</p>`}${pendingPill(key)}<div class="list">${rows}</div>${more}${none}</section>${older}`;
+}
+/** The dark panel: one coin worth another look at a time, from the group's scan to what happened after, and why. */
+function threadHtml(ids, why) {
+  const sel = ids.includes(state.thread) ? state.thread : ids[0];
+  state.thread = sel;
+  const tabs = ids.map((id) => { const x = coinOf(id); return `<button class="th-tab press" data-thread="${esc(id)}" aria-pressed="${id === sel}">${logoHtml(x, "logo sm")}<span>${esc(x.symbol)}</span></button>`; }).join("");
+  return `<section class="thread" aria-labelledby="h-thread" data-why='${esc(JSON.stringify(Object.fromEntries([...why].map(([k, v]) => [k, v.reason]))))}'><div class="th-top">${eyebrow("Pick up the thread")}<h2 id="h-thread">A scan. A history. A reason to look again.</h2><div class="th-tabs" role="group" aria-label="Coins worth a look">${tabs}</div></div><div class="th-body" data-thread-body>${threadBody(coinOf(sel), why.get(sel)?.reason)}</div><p class="th-foot">Historical observations. Each source has its own date.</p></section>`;
+}
+function threadBody(c, reason) {
+  const n = now(), d = new Date(c.scannedAt), x = sinceOf(c), last = callsOf(c.id)[0];
+  const dev = L.devCheck(c, n), paid = L.paidCheck(c, state.paid[c.id], n);
+  const since = ago(c.scannedAt, n).replace(/ ago$/, "");
+  return `<div class="th-id">${logoHtml(c)}<div class="th-name"><h3>$${esc(c.symbol)}</h3><p>${esc(chainName(c.chain))}, scanned ${esc(since)} ago</p></div></div>
+  <div class="th-grid">
+    <div class="th-found">${eyebrow("The group found it")}<p class="th-day">${d.getDate()}</p><p class="th-month">${esc(d.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</p><p class="th-note">Scanned in ${esc(name())} at ${esc(capShort(c, scanCapOf(c)))}</p></div>
+    <div class="th-after">${eyebrow("What happened afterward")}<p class="th-move"><b class="${toneOf(x)}" data-since="${esc(c.id)}">${moveText(x)}</b> since the scan</p><div class="th-chart" data-thread-chart="${esc(c.id)}" aria-hidden="true"></div></div>
+    <div class="th-why">${eyebrow("A reason to revisit")}<p class="th-reason">${esc(reason ?? "")}</p><dl><div><dt>Latest call</dt><dd>${last ? `${esc(shortLabel(last.label))}<small>${esc(clockText(last.t, n))}</small>` : "None in the last 48 hours"}</dd></div><div><dt>Developer research</dt><dd>${esc(dev.value)}</dd></div><div><dt>DEX payment</dt><dd>${esc(paid.value)}</dd></div></dl><button class="th-open" data-open="${esc(c.id)}">Read the full research</button></div>
+  </div>`;
+}
+function drawThread() {
+  const host = $("[data-thread-chart]"); if (!host || !state.data) return;
+  const c = coinOf(host.dataset.threadChart); if (!c) return;
+  const sig = `${state.live[c.id]?.at ?? 0}:${state.data.asOf}:${host.clientWidth}`;
+  if (host.dataset.drawn === sig) return;
+  host.dataset.drawn = sig;
+  const W = Math.max(150, host.clientWidth), HT = 96, at = c.scannedAt;
+  const g = scanLine(seriesFor(c, [at, c.scanPrice]), { from: at - Math.max(3 * H, 0.12 * (now() - at)), at, base: c.scanPrice * basisOf(c).scale, w: W, h: HT, padX: 3, padY: 8, stroke: 1.75, wash: 0.28 });
+  host.innerHTML = g ? `<svg viewBox="0 0 ${W} ${HT}" width="${W}" height="${HT}">${g.svg}<circle cx="${g.x(g.end[0]).toFixed(1)}" cy="${g.y(g.end[1]).toFixed(1)}" r="3" class="${g.up ? "fill-up" : "fill-dn"}"/></svg>` : `<p class="th-nochart">No recorded prices since the scan.</p>`;
+}
+function pickThread(id) {
+  const sec = $(".thread"); if (!sec || !coinOf(id) || state.thread === id) return;
+  haptic.pick();
+  state.thread = id;
+  for (const b of $$("[data-thread]", sec)) b.setAttribute("aria-pressed", String(b.dataset.thread === id));
+  const reasons = JSON.parse(sec.dataset.why || "{}");
+  $("[data-thread-body]", sec).innerHTML = threadBody(coinOf(id), reasons[id]);
+  drawThread(); refreshLive({ ids: [id] });
 }
 
-// ── Coins: everything the group scanned ───────────────────────────────────
-const SORTS = [["recent", "Newest"], ["move", "Since scan"], ["cap", "Market cap"]];
+// ── All coins ─────────────────────────────────────────────────────────────
+const SORTS = [["recent", "Newest scans"], ["move", "Best since scan"], ["cap", "Market cap"]];
 function coinsIds() {
-  const list = state.data.coins.slice();
+  let list = state.data.coins.slice();
+  if (state.chain && state.chain !== "all") list = list.filter((c) => c.chain === state.chain);
   if (state.sort === "move") list.sort((a, b) => (sinceOf(b) || 0) - (sinceOf(a) || 0));
   else if (state.sort === "cap") list.sort((a, b) => (basisOf(b).kind === "price" ? 0 : capOf(b)) - (basisOf(a).kind === "price" ? 0 : capOf(a)));
   else list.sort((a, b) => b.scannedAt - a.scannedAt);
@@ -273,20 +320,24 @@ function bucketOf(c) {
 }
 function viewCoins() {
   const d = state.data, n = d.coins.length;
-  const head = `<header class="head"><h1>Coins</h1><p class="sub">${n ? `${n} coin${n === 1 ? "" : "s"}, last 30 days` : `Nothing scanned in ${esc(name())} yet`}</p></header>`;
-  if (!n) return `${head}<section class="empty-state"><p class="brand-line">You've already scanned the gem you're looking for.</p><p>Once the group scans coins, every one of them is listed here for 30 days.</p></section>`;
-  const seg = `<div class="seg" role="group" aria-label="Sort">${SORTS.map(([k, l]) => `<button data-sort="${k}" aria-pressed="${state.sort === k}">${l}</button>`).join("")}</div>`;
-  const key = `coins:${state.sort}`, ids = listOrder(key, coinsIds()), shown = ids.slice(0, state.coinsShown);
+  const head = headHtml("All coins", n ? `Every coin ${esc(name())} scanned, still watched for 30 days` : `Nothing scanned in ${esc(name())} yet`);
+  if (!n) return `${head}<section class="empty-state"><p class="brand-line">You've already scanned the <em>gem</em> you're looking for.</p><p>Once the group scans coins, every one of them is listed here for 30 days.</p></section>`;
+  const chains = [...new Set(d.coins.map((c) => c.chain))].sort();
+  if (state.chain !== "all" && !chains.includes(state.chain)) state.chain = "all";
+  const vol = d.coins.reduce((s, c) => s + (c.vol24 > 0 ? c.vol24 : 0), 0);
+  const kpis = `<dl class="kpis"><div><dt>Monitored coins</dt><dd>${n}<small>In ${esc(name())}</small></dd></div><div><dt>Chains covered</dt><dd>${chains.length}<small>Networks in this group</small></dd></div><div><dt>Scanned today</dt><dd>${d.today.length}<small>Last 24 hours</small></dd></div><div><dt>Recorded volume, 24h</dt><dd>${moneyShort(vol)}<small>Available observations only</small></dd></div></dl>`;
+  const filters = `<div class="filters"><label><span>Network</span><select data-chain-select>${[["all", "All chains"], ...chains.map((ch) => [ch, chainName(ch)])].map(([v, l]) => `<option value="${esc(v)}"${state.chain === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label><label><span>Order</span><select data-sort-select>${SORTS.map(([v, l]) => `<option value="${v}"${state.sort === v ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
+  const key = `coins:${state.sort}:${state.chain}`, ids = listOrder(key, coinsIds()), shown = ids.slice(0, state.coinsShown);
   let html = "", bucket;
   for (const id of shown) {
-    const c = coinOf(id);
-    const b = state.sort === "recent" ? bucketOf(c) : null;
+    const c = coinOf(id), b = state.sort === "recent" ? bucketOf(c) : null;
     if (b !== bucket) { html += `${bucket === undefined ? "" : "</div>"}${b ? `<h3 class="list-head">${b}</h3>` : ""}<div class="list">`; bucket = b; }
     html += coinRow(c, capMeta(c));
   }
   if (bucket !== undefined) html += "</div>";
+  const none = ids.length ? "" : `<p class="none">No coins on this network.</p>`;
   const more = ids.length > shown.length ? `<button class="more press" data-more-coins>Show ${Math.min(40, ids.length - shown.length)} more of ${ids.length - shown.length}</button>` : "";
-  return `${head}<div class="toolbar">${seg}</div>${pendingPill(key)}${html}${more}`;
+  return `${head}${kpis}<section class="block">${eyebrow("Monitored coins")}<h2 class="block-title">Prices and moves since each scan</h2>${filters}${pendingPill(key)}${html}${none}${more}</section>`;
 }
 
 // ── Alerts ────────────────────────────────────────────────────────────────
@@ -314,37 +365,59 @@ function viewAlerts() {
     groups.at(-1).items.push(k);
   }
   const body = groups.length ? groups.map((g) => `<h3 class="list-head">${g.label}</h3><div class="list">${g.items.map(alertCard).join("")}</div>`).join("") : `<p class="none">${state.kind === "all" ? "No calls on the group's coins in the last 48 hours." : "None of this kind in the last 48 hours."}</p>`;
-  return `<header class="head"><h1>Alerts</h1><p class="sub">Trackback's calls on ${esc(name())}'s coins, last 48 hours</p></header><div class="chips" role="group" aria-label="Show">${chips}</div>${body}`;
+  return `${headHtml("Alerts", `Trackback's calls on ${esc(name())}'s coins, last 48 hours`)}<div class="chips" role="group" aria-label="Show">${chips}</div>${body}`;
 }
 
-// ── Record ────────────────────────────────────────────────────────────────
+// ── Track record ──────────────────────────────────────────────────────────
 function viewRecord() {
   const meter = ([label, ours, base]) => `<div class="meter"><div class="k">${esc(label)}</div><div class="meter-row"><div class="meter-track"><div class="meter-fill ours" style="width:${ours}%"></div></div><span class="meter-val">${ours}%</span></div>${base == null ? "" : `<div class="meter-row"><div class="meter-track"><div class="meter-fill base" style="width:${base}%"></div></div><span class="meter-val fog">${base}%</span></div>`}</div>`;
   const studies = L.RECORD.map((r) => `<article class="study"><div class="study-head"><h2>${esc(r.title)}</h2><span class="verdict v-${r.tone}">${esc(r.verdict)}</span></div>
     <dl class="facts"><div><dt>Period</dt><dd>${esc(r.period)}</dd></div><div><dt>Sample</dt><dd>${esc(r.sample)}</dd></div><div><dt>Compared with</dt><dd>${esc(r.baseline ?? "Nothing; no comparison group")}</dd></div></dl>
     ${r.rows.map(meter).join("")}<p class="limits"><b>Limits.</b> ${esc(r.limits)}</p></article>`).join("");
-  return `<header class="head"><h1>Track record</h1><p class="sub">Dated research, ${esc(L.RESEARCH.span)}</p></header><aside class="note-box"><b>Research, not live results.</b> ${esc(L.RESEARCH.note)}</aside><div class="legend" aria-hidden="true"><span><i class="ours"></i>Trackback's call</span><span><i class="base"></i>What it's compared with</span></div>${studies}`;
+  return `${headHtml("Track record", `Dated research, ${esc(L.RESEARCH.span)}`)}<aside class="note-box">${eyebrow("Reading the records")}<b>Evidence, with its context.</b> ${esc(L.RESEARCH.note)}</aside><div class="legend" aria-hidden="true"><span><i class="ours"></i>Trackback's call</span><span><i class="base"></i>What it's compared with</span></div>${studies}`;
 }
 
 // ── Coin ──────────────────────────────────────────────────────────────────
-function checkRow(key, title, chk, extra = "") {
-  const open = state.expanded.has(key);
-  return `<div class="check" data-check="${esc(key)}"><button class="check-sum" aria-expanded="${open}" aria-controls="cb-${esc(key)}" data-toggle="${esc(key)}">${MARK[chk.state]}<span class="check-k">${esc(title)}</span><span class="check-v s-${chk.state}">${chk.value.startsWith("@") ? esc(chk.value) : esc(chk.value)}</span><span class="chev" aria-hidden="true">${ICON.chevron}</span></button><div class="check-body" id="cb-${esc(key)}" ${open ? "" : "hidden"}><p>${esc(chk.detail)}</p>${chk.caution ? `<p class="caution">${esc(chk.caution)}</p>` : ""}${extra}<p class="state-word">${esc(STATE_WORD[chk.state])}</p></div></div>`;
+const CTABS = [["overview", "Overview"], ["smart", "Smart money"], ["dev", "Developer"], ["risk", "Risk & proof"]];
+const QUIET = new Set(["unchecked", "none", "failed"]);
+function evidence(title, chk, extra = "") {
+  return `<section class="evp${QUIET.has(chk.state) ? " dashed" : ""}"><div class="evp-head"><h3>${esc(title)}</h3><span class="evp-state s-${chk.state}">${MARK[chk.state]}${esc(STATE_WORD[chk.state])}</span></div><p class="evp-value s-${chk.state}">${esc(chk.value)}</p>${chk.detail ? `<p class="evp-detail">${esc(chk.detail)}</p>` : ""}${chk.caution ? `<p class="caution">${esc(chk.caution)}</p>` : ""}${extra}</section>`;
 }
-function checksHtml(c) {
-  const n = now(), smart = callsOf(c.id).filter((k) => k.section === "smart");
-  const dev = L.devCheck(c, n), fomo = L.fomoCheck(c, n), contract = L.contractCheck(c, n), paid = L.paidCheck(c, state.paid[c.id], n), holders = L.holdersCheck(c);
-  const liq = c.liq > 0 && capOf(c) > 0 && basisOf(c).kind !== "price" ? c.liq / capOf(c) : null;
-  const market = { state: "found", value: money(c.liq), detail: "" };
-  const marketRows = [["Liquidity", c.liq > 0 ? `${money(c.liq)}${liq == null ? "" : liq < 0.01 ? ", under 1% of market cap" : `, ${Math.round(liq * 100)}% of market cap`}` : "Not recorded"], ["Traded, last 24h", c.vol24 > 0 ? money(c.vol24) : "Not recorded"], ["Price", priceText(priceOf(c))], ["Launched", c.launchedAt ? cap1(ago(c.launchedAt, n)) : "Not recorded"], ["Chain", chainName(c.chain)], ["Contract", `<span class="mono">${esc(shortContract(c.id))}</span>`]];
-  const marketBody = `<dl class="kv">${marketRows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${k === "Contract" ? v : esc(v)}</dd></div>`).join("")}</dl><button class="btn btn-quiet small press" data-copy="${esc(c.id)}">${ICON.copy}<span>Copy contract</span></button>`;
-  const smartHtml = smart.length ? `<ul class="mini">${smart.map((k) => `<li>${esc(shortLabel(k.label))}, ${esc(clockText(k.t, n))}</li>`).join("")}</ul>` : "";
-  const devLink = c.dev ? `<button class="btn btn-quiet small press" data-x="${esc(c.dev.handle)}">${ICON.out}<span>Open @${esc(c.dev.handle)} on X</span></button>` : "";
-  return `<h2 class="section-title">Wallets</h2>${checkRow(`${c.id}:fomo`, "FOMO traders", fomo, smartHtml)}
-    <h2 class="section-title">Developer</h2>${checkRow(`${c.id}:dev`, "Dev lead", dev, devLink)}
-    <h2 class="section-title">DEX profile</h2>${checkRow(`${c.id}:paid`, "DexScreener", paid)}
-    <h2 class="section-title">Risk checks</h2>${checkRow(`${c.id}:contract`, "Contract", contract, contract.flags ? `<ul class="mini flags">${contract.flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : "")}${checkRow(`${c.id}:holders`, "Top 10 wallets", holders)}
-    <h2 class="section-title">Market</h2>${checkRow(`${c.id}:market`, "Liquidity and trading", { ...market, value: c.liq > 0 ? moneyShort(c.liq) : "Not recorded", detail: "" }, marketBody)}`;
+function perfHtml(c) {
+  const rows = L.afterScan({ candles: state.data.candles?.[c.id] ?? [], at: c.scannedAt, price: c.scanPrice, asOf: state.data.asOf });
+  if (!rows.length) return "";
+  // A table of nothing tells no one anything: say why there's no measure instead.
+  if (rows.every((r) => r.missing || r.pending)) return `<section class="evp dashed"><div class="evp-head"><h3>Performance after the group scan</h3></div><p class="evp-detail">${rows.some((r) => r.missing) ? "Prices from the first days after the scan aren't on record for this coin, so its early performance can't be measured." : "Too soon to measure: the first hour after the scan hasn't passed."}</p></section>`;
+  const n = now();
+  return `<section class="panel"><div class="panel-head"><h3>Performance after the group scan</h3><span class="eyebrow">Recorded</span></div><div class="table-wrap"><table><thead><tr><th scope="col">After</th><th scope="col">Price</th><th scope="col">Highest</th><th scope="col">Observed</th></tr></thead><tbody>${rows.map((r) => `<tr><th scope="row">${r.hours}h</th>${r.pending ? `<td colspan="3" class="fog">Not reached yet</td>` : r.missing ? `<td colspan="3" class="fog">No recorded prices</td>` : `<td class="${toneOf(r.close)}">${moveText(r.close)}</td><td>${moveText(r.peak)}</td><td>${esc(clockText(r.at, n))}</td>`}</tr>`).join("")}</tbody></table></div><p class="panel-foot">Against the group's scan price, from hourly candles. Not a suggested entry.</p></section>`;
+}
+function panelHtml(c, tab) {
+  const n = now();
+  if (tab === "smart") {
+    const smart = callsOf(c.id).filter((k) => k.section === "smart");
+    const calls = smart.length ? `<ul class="mini">${smart.map((k) => `<li>${esc(shortLabel(k.label))}, ${esc(clockText(k.t, n))}</li>`).join("")}</ul>` : "";
+    return evidence("FOMO traders", L.fomoCheck(c, n)) + (smart.length ? evidence("Smart-money calls", { state: "found", value: `${smart.length} in 48 hours`, detail: "" }, calls) : `<section class="evp dashed"><div class="evp-head"><h3>Smart-money calls</h3></div><p class="evp-detail">No smart-money buying recorded for this coin in the last 48 hours. That doesn't establish that nobody traded.</p></section>`);
+  }
+  if (tab === "dev") {
+    const dev = L.devCheck(c, n);
+    const link = c.dev ? `<button class="btn btn-quiet small press" data-x="${esc(c.dev.handle)}">${ICON.out}<span>Open @${esc(c.dev.handle)} on X</span></button>` : "";
+    return evidence("Developer", dev, `${link}${c.dev ? "" : `<p class="evp-detail">A deployer address and a social account are not automatically the same person.</p>`}`);
+  }
+  if (tab === "risk") {
+    const liq = c.liq > 0 && capOf(c) > 0 && basisOf(c).kind !== "price" ? c.liq / capOf(c) : null;
+    const contract = L.contractCheck(c, n);
+    return evidence("Contract check", contract, contract.flags ? `<ul class="mini flags">${contract.flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : "")
+      + evidence("Top 10 wallets", L.holdersCheck(c))
+      + evidence("Liquidity", { state: c.liq > 0 ? "found" : "unchecked", value: c.liq > 0 ? money(c.liq) : "Not recorded", detail: liq == null ? "" : liq < 0.01 ? "Under 1% of market cap." : `${Math.round(liq * 100)}% of market cap.` })
+      + evidence("DEX payment", L.paidCheck(c, state.paid[c.id], n));
+  }
+  return `${chartBlock(c)}<section class="panel">${eyebrow("Why Trackback kept watching")}<ol class="story" data-story="${esc(c.id)}">${eventsHtml(c)}</ol></section>${perfHtml(c)}`;
+}
+function chartBlock(c) {
+  const b = basisOf(c);
+  const ranges = [["scan", "Since scan"], ["1d", "24h"], ["3d", "3 days"]].map(([k, l]) => `<button data-tf="${k}" aria-pressed="${state.tf === k}">${l}</button>`).join("");
+  return `<section class="panel chart-sec" aria-label="Chart"><div class="panel-head"><h3>${esc(b.label)} history</h3><span class="eyebrow">USD</span></div><div class="chart" data-chart="${esc(c.id)}" tabindex="0" role="img" aria-roledescription="chart" aria-label="${esc(b.label)} chart. Drag along it, or focus it and use the arrow keys, to read any moment." aria-describedby="chart-foot"></div><p class="sr" aria-live="polite" id="chart-live"></p>
+  <div class="chart-bar"><div class="range" role="group" aria-label="Chart range">${ranges}</div><div class="ct" role="group" aria-label="Chart type"><button data-ct="line" aria-pressed="${state.ct !== "candles"}" aria-label="Line">${ICON.line}</button><button data-ct="candles" aria-pressed="${state.ct === "candles"}" aria-label="Candles">${ICON.candles}</button></div></div><p class="chart-foot" id="chart-foot" data-chart-foot></p></section>`;
 }
 function sinceBlock(c) {
   const x = sinceOf(c), n = now(), scanCap = scanCapOf(c);
@@ -356,19 +429,34 @@ function eventsHtml(c) {
   const ev = [{ t: c.scannedAt, title: `Scanned in ${name()}`, why: "", price: c.scanPrice, cap: scanCap, scan: true }, ...callsOf(c.id).map((k) => ({ t: k.t, title: shortLabel(k.label), why: L.WHY[k.kind] ?? "", price: k.price, cap: k.mcap, again: L.rediscovered(c, k) }))].sort((a, b) => a.t - b.t);
   return ev.map((e) => { const x = e.price > 0 ? priceOf(c) / e.price : NaN; return `<li class="ev${e.scan ? " scan" : ""}${state.focusCall === e.t ? " focus" : ""}" data-ev="${e.t}"><i class="ev-dot" aria-hidden="true"></i><div class="ev-main"><div class="ev-title">${esc(e.title)}${e.again ? `<span class="tag">Found again</span>` : ""}</div><div class="ev-meta">${esc(clockText(e.t, n))}, at ${esc(e.cap > 0 ? capShort(c, e.cap) : priceText(e.price))}</div>${e.why ? `<div class="ev-why">${esc(e.why)}</div>` : ""}</div><span class="ev-x"><span class="move ${toneOf(x)}" data-after="${esc(c.id)}" data-from="${e.price}">${moveText(x)}</span><span class="when">since then</span></span></li>`; }).join("");
 }
+function kpisHtml(c) {
+  const n = now(), fomo = L.fomoCheck(c, n), paid = L.paidCheck(c, state.paid[c.id], n);
+  const cell = (k, v, s = "", cls = "") => `<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}${s ? `<small>${esc(s)}</small>` : ""}</dd></div>`;
+  return cell("Price", priceText(priceOf(c))) + cell("Liquidity", c.liq > 0 ? moneyShort(c.liq) : "Not recorded") + cell("Volume, 24h", c.vol24 > 0 ? moneyShort(c.vol24) : "Not recorded")
+    + cell("DEX payment", paid.value, paid.state === "found" ? "Not an endorsement" : "", `s-${paid.state}`) + cell("FOMO traders", fomo.value, "", `s-${fomo.state}`) + cell("Launched", c.launchedAt ? cap1(ago(c.launchedAt, n)) : "Not recorded");
+}
 function viewCoin(id) {
   const c = coinOf(id);
   if (!c) return `<div class="empty-state"><h1 class="small-h">Not tracked any more</h1><p>Trackback stopped watching this coin.</p></div>`;
-  const b = basisOf(c), fr = freshOf(c), ch = change24Of(c);
+  const b = basisOf(c), fr = freshOf(c), ch = change24Of(c), tab = state.coinTab ?? "overview";
   const named = c.name && c.name.replace(/\s*\(sample\)$/, "").toLowerCase() !== String(c.symbol).toLowerCase() ? c.name : "";
-  const ranges = [["scan", "Since scan"], ["1d", "24h"], ["3d", "3 days"]].map(([k, l]) => `<button data-tf="${k}" aria-pressed="${state.tf === k}">${l}</button>`).join("");
-  return `<header class="coin-head">${logoHtml(c, "logo big")}<div class="coin-name"><h1>$${esc(c.symbol)}</h1><p class="meta">${esc([named, chainName(c.chain)].filter(Boolean).join(", "))}</p></div><button class="contract press" data-copy="${esc(c.id)}" aria-label="Copy contract ${esc(c.id)}"><span class="mono">${esc(shortContract(c.id))}</span><span class="swap">${ICON.copy}${ICON.done}</span></button></header>
+  return `<p class="crumb">${esc(state.from?.label ?? "Today")} <span aria-hidden="true">/</span> ${esc(c.symbol)}</p>
+  <header class="coin-head">${logoHtml(c, "logo big")}<div class="coin-name"><h1>$${esc(c.symbol)}</h1>${named ? `<p class="meta">${esc(named)}</p>` : ""}<p class="coin-tags"><span class="chain">${esc(chainName(c.chain))}</span><button class="contract press" data-copy="${esc(c.id)}" aria-label="Copy contract ${esc(c.id)}"><span class="mono">${esc(shortContract(c.id))}</span><span class="swap">${ICON.copy}${ICON.done}</span></button></p></div></header>
   <section class="obs" aria-label="Current ${esc(b.label.toLowerCase())}"><div class="obs-k"><span>${esc(b.label)}</span><span class="fresh-tag f-${fr.state}" data-fresh="${esc(c.id)}"><i aria-hidden="true"></i>${esc(fr.label)}</span></div><div class="obs-v" data-quote="${esc(c.id)}">${esc(capText(c, capOf(c)))}</div><div class="obs-sub" data-quote-sub><span data-ch24-line="${esc(c.id)}">${Number.isFinite(ch) ? `<b class="${ch >= 0 ? "up" : "down"}">${pct(ch / 100)}</b> in the last 24 hours` : "No 24-hour change on record"}</span></div></section>
+  <dl class="kpis coin-kpis" data-coin-kpis="${esc(c.id)}">${kpisHtml(c)}</dl>
   <section class="since" data-since-block="${esc(c.id)}">${sinceBlock(c)}</section>
-  <section class="chart-sec" aria-label="Chart"><div class="chart" data-chart="${esc(c.id)}" tabindex="0" role="img" aria-roledescription="chart" aria-label="${esc(b.label)} chart. Drag along it, or focus it and use the arrow keys, to read any moment." aria-describedby="chart-foot"></div><p class="sr" aria-live="polite" id="chart-live"></p>
-  <div class="chart-bar"><div class="range" role="group" aria-label="Chart range">${ranges}</div><div class="ct" role="group" aria-label="Chart type"><button data-ct="line" aria-pressed="${state.ct !== "candles"}" aria-label="Line">${ICON.line}</button><button data-ct="candles" aria-pressed="${state.ct === "candles"}" aria-label="Candles">${ICON.candles}</button></div></div><p class="chart-foot" id="chart-foot" data-chart-foot></p></section>
-  <h2 class="section-title">In ${esc(name())}</h2><ol class="story" data-story="${esc(c.id)}">${eventsHtml(c)}</ol>
-  <div data-checks="${esc(c.id)}">${checksHtml(c)}</div>`;
+  <div class="ctabs" role="tablist" aria-label="Research">${CTABS.map(([k, l]) => `<button role="tab" id="ct-${k}" aria-selected="${k === tab}" aria-controls="cpanel" tabindex="${k === tab ? 0 : -1}" data-ctab="${k}">${l}</button>`).join("")}</div>
+  <div class="cpanel" id="cpanel" role="tabpanel" aria-labelledby="ct-${tab}" data-checks="${esc(c.id)}" data-panel="${tab}">${panelHtml(c, tab)}</div>`;
+}
+function pickCoinTab(k) {
+  const host = $("[data-checks]"); const c = coinOf(state.coinId);
+  if (!host || !c || state.coinTab === k) return;
+  haptic.pick();
+  state.coinTab = k; state.scrubbing = false;
+  for (const b of $$("[data-ctab]")) { const on = b.dataset.ctab === k; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; }
+  host.dataset.panel = k; host.setAttribute("aria-labelledby", `ct-${k}`); host.dataset.sig = "";
+  host.innerHTML = panelHtml(c, k);
+  if (k === "overview") requestAnimationFrame(drawChart);
 }
 
 // ── The coin chart ────────────────────────────────────────────────────────
@@ -527,8 +615,9 @@ function shell() {
   <div class="notice" id="notice" role="status" aria-live="polite"></div>`;
   addEventListener("scroll", () => $("#nav")?.classList.toggle("scrolled", scrollY > 28), { passive: true });
   let rz = 0;
-  addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (!state.scrubbing) drawChart(); }); }, { passive: true });
+  addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { drawThread(); if (!state.scrubbing) drawChart(); }); }, { passive: true });
   document.addEventListener("click", onClick);
+  document.addEventListener("change", onChange);
   document.addEventListener("keydown", onKey);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshGroup(); refreshLive(); } });
 }
@@ -555,6 +644,7 @@ function render({ quiet = false, transition = null } = {}) {
   if (coin) dock.innerHTML = `<button class="btn btn-primary press" data-dex="${esc(coin.id)}">${ICON.out}<span>Open on DexScreener</span></button><button class="btn btn-plain btn-icon press" data-copy="${esc(coin.id)}" aria-label="Copy contract"><span class="swap">${ICON.copy}${ICON.done}</span></button>`;
   dock.classList.toggle("on", Boolean(coin)); dock.setAttribute("aria-hidden", String(!coin));
   syncBack();
+  if (state.tab === "today") requestAnimationFrame(drawThread);
   if (coin) requestAnimationFrame(() => { drawChart(); if (state.focusCall) $(".ev.focus")?.scrollIntoView({ block: "center", behavior: "instant" }); });
 }
 /** Background updates: new numbers into what's drawn, nothing rebuilt, nothing moved, focus and gestures untouched. */
@@ -573,12 +663,16 @@ function patch() {
   if (fa) { const f = appFreshness(); fa.className = `fresh f-${f.state}`; fa.querySelector("span").textContent = f.text; }
   for (const el of $$("[data-fresh]")) { const c = coinOf(el.dataset.fresh); if (!c) continue; const f = freshOf(c); el.className = `fresh-tag f-${f.state}`; el.lastChild.textContent = f.label; }
   for (const el of $$("[data-pending-slot]")) { const k = el.dataset.pendingSlot; const html = pendingPill(k); if (el.outerHTML !== html) el.outerHTML = html; }
+  if (state.tab === "today") drawThread();
   const coin = state.tab === "coin" ? coinOf(state.coinId) : null;
   if (coin) {
     if (!state.scrubbing) setQuote(coin, null);
     const sb = $("[data-since-block]"); if (sb) { const h = sinceBlock(coin); if (sb.innerHTML !== h) sb.innerHTML = h; }
+    const kp = $("[data-coin-kpis]"); if (kp) { const h = kpisHtml(coin); if (kp.innerHTML !== h) kp.innerHTML = h; }
+    // The open research tab is rebuilt only if its words changed, never while focus is inside it; the overview holds the
+    // chart and is patched in place instead.
     const ck = $("[data-checks]");
-    if (ck && !ck.contains(document.activeElement)) { const h = checksHtml(coin); if (ck.dataset.sig !== h) { ck.innerHTML = h; ck.dataset.sig = h; } }
+    if (ck && ck.dataset.panel !== "overview" && !ck.contains(document.activeElement)) { const h = panelHtml(coin, ck.dataset.panel); if (ck.dataset.sig !== h) { ck.innerHTML = h; ck.dataset.sig = h; } }
     const host = $("[data-chart]"), v = String(state.live[coin.id]?.at ?? 0) + ":" + state.data.asOf;
     if (host && host.dataset.drawn !== v) { if (state.scrubbing) host.dataset.stale = "1"; else drawChart(); }
   }
@@ -602,7 +696,7 @@ function setData(data) {
   state.byId = new Map((data.coins ?? []).map((c) => [c.id, c]));
   if (state.kept.size > 400) state.kept = new Map([...state.kept].slice(-200));
 }
-function resetForGroup() { state.order = {}; state.pending = {}; state.kept = new Map(); state.filter = "all"; state.kind = "all"; state.todayAll = false; state.coinsShown = 40; state.scroll = {}; }
+function resetForGroup() { state.chain = "all"; state.thread = null; state.order = {}; state.pending = {}; state.kept = new Map(); state.filter = "all"; state.kind = "all"; state.todayAll = false; state.coinsShown = 40; state.scroll = {}; }
 async function switchGroup(id) {
   if (String(id) === String(state.groupId) && state.data && !state.switching) return;
   const prev = state.groupId, prevData = state.data;
@@ -722,7 +816,7 @@ const TAB_LABEL = { today: "Today", coins: "Coins", alerts: "Alerts", record: "R
 function openCoin(id, { call = null, fromSearch = false } = {}) {
   haptic.tap();
   if (state.tab !== "coin") { state.scroll[state.tab] = scrollY; state.from = { tab: state.tab, label: TAB_LABEL[state.tab], search: fromSearch, opener: id }; }
-  state.tab = "coin"; state.coinId = id; state.tf = "scan"; state.scrubbing = false; state.focusCall = call;
+  state.tab = "coin"; state.coinId = id; state.tf = "scan"; state.scrubbing = false; state.focusCall = call; state.coinTab = "overview";
   scrollTo(0, 0);
   render({ transition: "push" });
   $("#view")?.focus({ preventScroll: true });
@@ -772,7 +866,19 @@ function closeModal({ keep = false, restoreFocus = true } = {}) {
   if (restoreFocus && m.opener?.isConnected) m.opener.focus({ preventScroll: true });
   syncBack();
 }
+/** The filters on All coins are native selects: they answer to the keyboard and the phone's own picker. */
+function onChange(e) {
+  const t = e.target;
+  if (t.matches("[data-sort-select]")) { state.sort = t.value; store.set("sort", t.value); }
+  else if (t.matches("[data-chain-select]")) state.chain = t.value;
+  else return;
+  haptic.pick(); state.coinsShown = 40; render({ quiet: true }); refreshLive();
+}
 function onKey(e) {
+  if (["ArrowLeft", "ArrowRight"].includes(e.key) && e.target.dataset?.ctab) {
+    const tabs = $$("[data-ctab]"), i = tabs.indexOf(e.target), next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    e.preventDefault(); next.focus(); pickCoinTab(next.dataset.ctab); return;
+  }
   const top = state.modals.at(-1);
   if (e.key === "Escape") { if (top) { e.preventDefault(); closeModal(); } else if (state.tab === "coin" && !state.scrubbing) { e.preventDefault(); goBack(); } return; }
   if (e.key !== "Tab" || !top) return;
@@ -889,6 +995,8 @@ function onClick(e) {
   const t = e.target.closest("button, a[data-tab]");
   if (!t || t.closest(".search, .sheet-wrap")) return;
   const d = t.dataset;
+  if (d.thread) return pickThread(d.thread);
+  if (d.ctab) return pickCoinTab(d.ctab);
   if (d.tab) return go(d.tab);
   if (d.open) return openCoin(d.open, { call: d.call ? Number(d.call) : null });
   if (d.filter) { if (state.filter !== d.filter) { haptic.pick(); state.filter = d.filter; state.todayAll = false; render({ quiet: true }); refreshLive(); } return; }
@@ -983,7 +1091,7 @@ function showProblem(status) {
 function applyScheme() {
   const scheme = inTg ? (tg.colorScheme === "light" ? "light" : "dark") : qs.get("theme") === "light" || (!qs.get("theme") && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
   document.documentElement.dataset.scheme = scheme;
-  const bg = scheme === "light" ? "#f4f4f6" : "#000000";
+  const bg = scheme === "light" ? "#edf1eb" : "#0e1a15"; // the page's own ground, so Telegram's bars run into it seamlessly
   $('meta[name="theme-color"]')?.setAttribute("content", bg);
   if (!inTg) return;
   if (can("6.9")) { safely(() => tg.setHeaderColor(bg)); safely(() => tg.setBackgroundColor(bg)); }
@@ -1015,7 +1123,7 @@ async function boot() {
   const splash = showSplash(), started = performance.now();
   try {
     if (SAMPLE) {
-      const { loadScenario, createMock } = await import("./mock.js?v=8");
+      const { loadScenario, createMock } = await import("./mock.js?v=9");
       mock = createMock(await loadScenario(SAMPLE));
       clock = L.makeClock(mock.now);
     } else {
